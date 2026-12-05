@@ -44,3 +44,4 @@ re-implementing urllib's rules. The `url` crate is used in tests as an independe
 * `tree` depth > Python's recursion limit (Python fails, Rust succeeds).
 * Parity is pinned to the newest CPython 3.11 patch `urllib` (includes the bracketed-host and `urlunsplit` fixes; older 3.11.x such as 3.11.9 differ on a few IPv6-bracket and `//`-path URLs).
 * `cargo audit` runs in CI only.
+* CPython 3.12.x `urlunsplit` differs from 3.11.18 for a scheme-with-empty-netloc URL such as `https:example.com` (3.12: `https:example.com`; 3.11.18 and this port: `https:///example.com`). Parity is verified against 3.11 only; 3.12 shows exactly that one URL (probe) and the 3 method_16 files that contain it.
