@@ -1,0 +1,112 @@
+use anyhow::Result;
+use clap::Parser;
+use std::path::PathBuf;
+use url_organizer::organizers::{Ctx, METHODS};
+
+#[derive(Parser)]
+#[command(name = "url-organizer", about = "URL Organizer (Rust port): runs the 21 URL organization methods")]
+struct Cli {
+    /// Run all organization methods
+    #[arg(long)]
+    all: bool,
+    /// Run a specific organization method
+    #[arg(long)]
+    method: Option<String>,
+    /// List all available methods
+    #[arg(long)]
+    list: bool,
+    /// Parity helper: emit one JSON line of parse/canonical results per input record
+    #[arg(long, value_name = "URLS_JSONL")]
+    probe: Option<PathBuf>,
+    /// JSONL input (default: data/raw/urls.jsonl)
+    #[arg(long, default_value = "data/raw/urls.jsonl")]
+    data: PathBuf,
+    /// Output root (default: data/results/methods)
+    #[arg(long, default_value = "data/results/methods")]
+    out: PathBuf,
+    /// YAML config providing url_parsing.tracker_params (default: config/global.yaml)
+    #[arg(long, default_value = "config/global.yaml")]
+    config: PathBuf,
+}
+
+fn run(cli: &Cli, id: &str) -> bool {
+    let Some(m) = METHODS.iter().find(|m| m.id == id) else {
+        eprintln!("Error: Unknown method '{id}'");
+        println!("Available methods: {}", METHODS.iter().map(|m| m.id).collect::<Vec<_>>().join(", "));
+        return false;
+    };
+    println!("\n{}", m.description);
+    let ctx = Ctx { config: cli.config.clone() };
+    match m.run(&ctx, &cli.data, &cli.out.join(m.id)) {
+        Ok(_) => {
+            println!("Completed successfully");
+            true
+        }
+        Err(e) => {
+            println!("Error: {e:#}");
+            false
+        }
+    }
+}
+
+fn real_main() -> Result<i32> {
+    let cli = Cli::parse();
+    if let Some(p) = &cli.probe {
+        return probe(p);
+    }
+    if cli.list {
+        println!("\nAvailable organization methods:");
+        for m in METHODS {
+            println!("  {}: {}", m.id, m.description);
+        }
+        println!("\nTotal: {} methods", METHODS.len());
+        return Ok(0);
+    }
+    if cli.all {
+        println!("\nRunning all organization methods");
+        let mut ok = 0;
+        for m in METHODS {
+            if run(&cli, m.id) {
+                ok += 1;
+            }
+        }
+        println!("\nCompleted {ok}/{} methods", METHODS.len());
+        return Ok(if ok == METHODS.len() { 0 } else { 1 });
+    }
+    if let Some(id) = &cli.method {
+        return Ok(if run(&cli, id) { 0 } else { 1 });
+    }
+    use clap::CommandFactory;
+    Cli::command().print_help()?;
+    Ok(0)
+}
+
+fn main() -> Result<()> {
+    // build_node recursion is as deep as the URL parent chain
+    let h = std::thread::Builder::new().stack_size(512 << 20).spawn(real_main)?;
+    let code = h.join().map_err(|_| anyhow::anyhow!("worker panicked"))??;
+    std::process::exit(code);
+}
+
+fn probe(path: &std::path::Path) -> Result<i32> {
+    use serde_json::{Value, json};
+    use url_organizer::{parser::UrlParser, pyjson::dumps};
+    let p = UrlParser::new(&["utm_source".to_string(), "fbclid".to_string()]);
+    for line in std::fs::read_to_string(path)?.lines() {
+        let v: Value = serde_json::from_str(line)?;
+        let url = v["url"].as_str().unwrap_or_default();
+        let r = (|| -> Result<Value> {
+            let pu = p.parse(url)?;
+            let c = p.extract_components(url)?;
+            let (a, b, d) = p.get_domain_parts(url)?;
+            Ok(json!({"url": url,
+                "parsed": [pu.scheme, pu.netloc, pu.hostname, pu.port, pu.path, pu.params, pu.query,
+                    pu.query_dict.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(), pu.fragment],
+                "canonical": p.get_canonical_url(url)?,
+                "components": [c.path_segments, c.path_depth],
+                "domain_parts": [a, b, d]}))
+        })();
+        println!("{}", dumps(&r.unwrap_or_else(|_| json!({"url": url, "error": true}))));
+    }
+    Ok(0)
+}
