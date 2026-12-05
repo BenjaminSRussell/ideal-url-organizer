@@ -53,6 +53,24 @@ fn check_bracketed_host(h: &str) -> Result<()> {
     Ok(())
 }
 
+/// CPython >= 3.11.(security patches) `_check_bracketed_netloc`.
+fn check_bracketed_netloc(netloc: &str) -> Result<()> {
+    let hp = netloc.rsplit_once('@').map_or(netloc, |x| x.1);
+    let host = if let Some((before, bracketed)) = hp.split_once('[') {
+        if !before.is_empty() {
+            bail!("Invalid IPv6 URL");
+        }
+        let (h, rest) = bracketed.split_once(']').unwrap_or((bracketed, ""));
+        if !rest.is_empty() && !rest.starts_with(':') {
+            bail!("Invalid IPv6 URL");
+        }
+        h
+    } else {
+        hp.split_once(':').map_or(hp, |x| x.0)
+    };
+    check_bracketed_host(host)
+}
+
 fn check_netloc(netloc: &str) -> Result<()> {
     if netloc.is_empty() || netloc.is_ascii() {
         return Ok(());
@@ -92,9 +110,7 @@ pub fn urlparse(input: &str) -> Result<Split> {
             bail!("Invalid IPv6 URL");
         }
         if netloc.contains('[') && netloc.contains(']') {
-            let after = netloc.split_once('[').unwrap().1;
-            let host = after.split_once(']').map_or(after, |x| x.0);
-            check_bracketed_host(host)?;
+            check_bracketed_netloc(netloc)?;
         }
     }
     let mut fragment = "";
@@ -266,7 +282,7 @@ pub fn urlunparse(scheme: &str, netloc: &str, path: &str, params: &str, query: &
     if !params.is_empty() {
         url = format!("{url};{params}");
     }
-    if !netloc.is_empty() || (!scheme.is_empty() && USES_NETLOC.contains(&scheme) && !url.starts_with("//")) {
+    if !netloc.is_empty() || (!scheme.is_empty() && USES_NETLOC.contains(&scheme)) || url.starts_with("//") {
         if !url.is_empty() && !url.starts_with('/') {
             url = format!("/{url}");
         }

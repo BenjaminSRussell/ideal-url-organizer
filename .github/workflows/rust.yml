@@ -58,16 +58,19 @@ jobs:
       - run: bash tests/e2e.sh target/release/url-organizer
 
   parity:
-    name: parity (original Python vs Rust)
+    name: parity (original Python ${{ matrix.python }} vs Rust)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-python@v5
         with:
-          # parity is pinned to the urllib this port was written against
-          python-version: "3.11"
+          python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: requirements-ci.txt
       - run: pip install -r requirements-ci.txt

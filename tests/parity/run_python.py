@@ -3,8 +3,17 @@
   run_python.py run    <urls.jsonl> <outroot> <config.yaml>   (all 21 methods)
 Must be run from the repo root with PYTHONPATH=. (the Python sources are the oracle).
 """
-import json, sys, io, contextlib
+import json, sys, io, contextlib, os
 from pathlib import Path
+
+# Optional: parity against a specific CPython urllib/parse.py (e.g. the newest 3.11 patch) on an older local Python.
+if os.environ.get("URLLIB_PARSE_OVERRIDE"):
+    import importlib.util, urllib
+    _spec = importlib.util.spec_from_file_location("urllib.parse", os.environ["URLLIB_PARSE_OVERRIDE"])
+    _mod = importlib.util.module_from_spec(_spec)
+    sys.modules["urllib.parse"] = _mod
+    _spec.loader.exec_module(_mod)
+    urllib.parse = _mod
 
 def probe(src, dst):
     from src.core.url_parser import URLParser

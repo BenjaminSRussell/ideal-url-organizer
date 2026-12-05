@@ -42,5 +42,5 @@ re-implementing urllib's rules. The `url` crate is used in tests as an independe
 * Lone UTF-16 surrogates in input URLs (valid in Python `str`, impossible in Rust `String`).
 * Input records whose `url`/`depth`/`parent_url` have non-string/non-integer types (Rust rejects at load).
 * `tree` depth > Python's recursion limit (Python fails, Rust succeeds).
-* Parity is pinned to CPython 3.11 `urllib` (3.12/3.13 changed `urlsplit`/`urlunsplit` details).
+* Parity is pinned to the newest CPython 3.11 patch `urllib` (includes the bracketed-host and `urlunsplit` fixes; older 3.11.x such as 3.11.9 differ on a few IPv6-bracket and `//`-path URLs).
 * `cargo audit` runs in CI only.
