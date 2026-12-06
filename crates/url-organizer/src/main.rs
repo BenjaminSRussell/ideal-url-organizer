@@ -22,6 +22,18 @@ struct Cli {
     /// Analyzer to run over --data, writing its report into --out: data-quality
     #[arg(long, value_name = "NAME")]
     analyze: Option<String>,
+    /// Report to generate from the analysis JSON: unified
+    #[arg(long, value_name = "NAME")]
+    report: Option<String>,
+    /// Analysis results directory (for --report)
+    #[arg(long, default_value = "data/results/analysis")]
+    analysis_dir: PathBuf,
+    /// Visualizations directory (for --report)
+    #[arg(long, default_value = "data/results/visualizations")]
+    viz_dir: PathBuf,
+    /// Templates directory (for --report)
+    #[arg(long, default_value = "src/templates")]
+    template_dir: PathBuf,
     /// Page-level methods (22-24) over a JSONL of PageContent rows; writes to --out
     #[arg(long, value_name = "PAGES_JSONL")]
     pages: Option<PathBuf>,
@@ -56,6 +68,33 @@ fn run(cli: &Cli, id: &str) -> bool {
     }
 }
 
+fn report(cli: &Cli, name: &str) -> Result<i32> {
+    use url_organizer::report_unified;
+    if name != "unified" {
+        eprintln!("Error: Unknown report '{name}' (available: unified)");
+        return Ok(1);
+    }
+    let now = chrono::Local::now();
+    let out = report_unified::generate(
+        &cli.analysis_dir,
+        &cli.viz_dir,
+        &cli.template_dir,
+        &cli.out,
+        &now.format("%Y-%m-%d %H:%M:%S").to_string(),
+        &now.format("%Y%m%d_%H%M%S").to_string(),
+    )?;
+    match out {
+        Some(p) => {
+            println!("Report saved to: {}", p.display());
+            Ok(0)
+        }
+        None => {
+            println!("No analysis data found (or template missing). Run analyzers first.");
+            Ok(1)
+        }
+    }
+}
+
 fn analyze(cli: &Cli, name: &str) -> Result<i32> {
     use url_organizer::{analyzers, parser::UrlParser, records};
     match name {
@@ -77,6 +116,9 @@ fn real_main() -> Result<i32> {
     let cli = Cli::parse();
     if let Some(p) = &cli.probe {
         return probe(p);
+    }
+    if let Some(name) = &cli.report {
+        return report(&cli, name);
     }
     if let Some(name) = &cli.analyze {
         return analyze(&cli, name);

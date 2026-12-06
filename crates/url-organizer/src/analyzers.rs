@@ -5,7 +5,8 @@
 //! an empty input yields the int `0` for percentages and averages.
 use crate::organizers::py_isalnum;
 use crate::parser::UrlParser;
-use crate::pyjson::{dumps_indent, float_repr};
+use crate::pyfmt::py_str;
+use crate::pyjson::dumps_indent;
 use crate::records::Record;
 use anyhow::{Result, bail};
 use indexmap::IndexMap;
@@ -80,32 +81,6 @@ fn extreme(vals: &[Num], want_max: bool) -> Num {
 /// `count / total * 100` as a float, or the int `0` when there are no records.
 fn pct(part: usize, total: usize) -> Value {
     if total > 0 { json!((part as f64 / total as f64) * 100.0) } else { json!(0) }
-}
-
-/// Python `str(value)` for the values written into the markdown overview.
-fn py_str(v: &Value) -> String {
-    match v {
-        Value::Null => "None".into(),
-        Value::Bool(b) => if *b { "True" } else { "False" }.into(),
-        Value::Number(n) => match n.as_i64() {
-            Some(i) => i.to_string(),
-            None => float_repr(n.as_f64().unwrap_or(f64::NAN)),
-        },
-        Value::String(s) => s.clone(),
-        Value::Array(_) | Value::Object(_) => py_repr(v),
-    }
-}
-
-/// Python `repr()` for the JSON-shaped values in the overview (dict of ints and floats).
-fn py_repr(v: &Value) -> String {
-    match v {
-        Value::String(s) => format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'")),
-        Value::Array(a) => format!("[{}]", a.iter().map(py_repr).collect::<Vec<_>>().join(", ")),
-        Value::Object(o) => {
-            format!("{{{}}}", o.iter().map(|(k, x)| format!("'{k}': {}", py_repr(x))).collect::<Vec<_>>().join(", "))
-        }
-        other => py_str(other),
-    }
 }
 
 /// `Counter.most_common(n)`: highest counts first, ties keep first-seen order.

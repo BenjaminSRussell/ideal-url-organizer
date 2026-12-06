@@ -4,6 +4,8 @@ pub mod organizers;
 pub mod page;
 pub mod page_organizers;
 pub mod parser;
+pub mod pyfmt;
 pub mod pyjson;
 pub mod records;
+pub mod report_unified;
 pub mod urlparse;
