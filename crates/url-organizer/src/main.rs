@@ -2,6 +2,7 @@ use anyhow::Result;
 use clap::Parser;
 use std::path::PathBuf;
 use url_organizer::organizers::{Ctx, METHODS};
+use url_organizer::page_organizers::PAGE_METHODS;
 
 #[derive(Parser)]
 #[command(name = "url-organizer", about = "URL Organizer (Rust port): runs the 21 URL organization methods")]
@@ -18,6 +19,9 @@ struct Cli {
     /// Parity helper: emit one JSON line of parse/canonical results per input record
     #[arg(long, value_name = "URLS_JSONL")]
     probe: Option<PathBuf>,
+    /// Page-level methods (22-24) over a JSONL of PageContent rows; writes to --out
+    #[arg(long, value_name = "PAGES_JSONL")]
+    pages: Option<PathBuf>,
     /// JSONL input (default: data/raw/urls.jsonl)
     #[arg(long, default_value = "data/raw/urls.jsonl")]
     data: PathBuf,
@@ -53,6 +57,29 @@ fn real_main() -> Result<i32> {
     let cli = Cli::parse();
     if let Some(p) = &cli.probe {
         return probe(p);
+    }
+    if let Some(pages) = &cli.pages {
+        let mut ok = 0;
+        for m in PAGE_METHODS {
+            println!(
+                "
+{}",
+                m.description
+            );
+            match m.run(pages, &cli.out.join(m.id)) {
+                Ok(_) => {
+                    println!("Completed successfully");
+                    ok += 1;
+                }
+                Err(e) => println!("Error: {e:#}"),
+            }
+        }
+        println!(
+            "
+Completed {ok}/{} page methods",
+            PAGE_METHODS.len()
+        );
+        return Ok(if ok == PAGE_METHODS.len() { 0 } else { 1 });
     }
     if cli.list {
         println!("\nAvailable organization methods:");
