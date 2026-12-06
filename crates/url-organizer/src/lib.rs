@@ -3,6 +3,7 @@ pub mod config;
 pub mod crawl;
 pub mod eval_harness;
 pub mod export_seeds;
+pub mod link_graph;
 pub mod organizers;
 pub mod page;
 pub mod page_organizers;
