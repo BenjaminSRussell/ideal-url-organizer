@@ -31,7 +31,8 @@ struct Cli {
     /// Parity helper: emit one JSON line of parse/canonical results per input record
     #[arg(long, value_name = "URLS_JSONL")]
     probe: Option<PathBuf>,
-    /// Analyzer to run over --data, writing its report into --out: data-quality
+    /// Analyzer to run, writing its report into --out: data-quality (--data), link-graph,
+    /// advanced-analytics and semantic (--pages; semantic uses the stub embedder)
     #[arg(long, value_name = "NAME")]
     analyze: Option<String>,
     /// Report to generate from the analysis JSON: unified
