@@ -46,6 +46,50 @@ struct Cli {
     /// YAML config providing url_parsing.tracker_params (default: config/global.yaml)
     #[arg(long, default_value = "config/global.yaml")]
     config: PathBuf,
+    /// Crawl the URLs listed one per line in this file (WebCrawler.fetch); writes --crawl-out
+    #[arg(long, value_name = "URLS_TXT")]
+    crawl: Option<PathBuf>,
+    /// Crawl output: a JSON object mapping URL -> PageContent dict (default: data/results/crawl/pages.json)
+    #[arg(long, default_value = "data/results/crawl/pages.json")]
+    crawl_out: PathBuf,
+    /// HTTP cache root for --crawl (default: data/cache/http)
+    #[arg(long, default_value = "data/cache/http")]
+    cache_dir: PathBuf,
+    /// Disable the HTTP cache for --crawl
+    #[arg(long)]
+    no_cache: bool,
+    /// Seconds to wait between requests for --crawl
+    #[arg(long, default_value_t = 1.0)]
+    delay: f64,
+    /// Request timeout in seconds for --crawl
+    #[arg(long, default_value_t = 10)]
+    timeout: u64,
+    /// Retries on 429/5xx and connection errors for --crawl
+    #[arg(long, default_value_t = 3)]
+    max_retries: u32,
+}
+
+fn crawl(cli: &Cli, urls_file: &std::path::Path) -> Result<i32> {
+    use url_organizer::crawl::{Cache, Config, Crawler, DEFAULT_USER_AGENT, crawl_all};
+    let text = std::fs::read_to_string(urls_file)?;
+    let urls: Vec<String> = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect();
+    let cache = if cli.no_cache { None } else { Some(Cache::new(&cli.cache_dir)?) };
+    let mut crawler = Crawler::new(Config {
+        timeout_s: cli.timeout,
+        max_retries: cli.max_retries,
+        delay_s: cli.delay,
+        user_agent: DEFAULT_USER_AGENT.to_string(),
+        cache,
+    });
+    let results = crawl_all(&mut crawler, &urls)?;
+    println!("\nSuccessfully fetched {}/{} pages", results.len(), urls.len());
+    let obj: serde_json::Map<String, serde_json::Value> =
+        results.into_iter().map(|(k, v)| (k, serde_json::Value::Object(v))).collect();
+    if let Some(parent) = cli.crawl_out.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&cli.crawl_out, url_organizer::pyjson::dumps_indent(&serde_json::Value::Object(obj), 2))?;
+    Ok(0)
 }
 
 fn run(cli: &Cli, id: &str) -> bool {
@@ -127,6 +171,9 @@ fn real_main() -> Result<i32> {
     }
     if let Some(name) = &cli.analyze {
         return analyze(&cli, name);
+    }
+    if let Some(urls_file) = &cli.crawl {
+        return crawl(&cli, urls_file);
     }
     if let Some(pages) = &cli.pages {
         let mut ok = 0;
