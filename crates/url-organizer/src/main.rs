@@ -67,6 +67,27 @@ struct Cli {
     /// Retries on 429/5xx and connection errors for --crawl
     #[arg(long, default_value_t = 3)]
     max_retries: u32,
+    /// Serve the sidecar API (axum port of server/app.py) on this address, e.g. 127.0.0.1:8000
+    #[arg(long, value_name = "ADDR")]
+    serve: Option<String>,
+    /// Sidecar: per-site results directory (default: data/results_by_site)
+    #[arg(long, default_value = "data/results_by_site")]
+    results_dir: PathBuf,
+    /// Sidecar: crawl job directory (default: server/jobs)
+    #[arg(long, default_value = "server/jobs")]
+    jobs_dir: PathBuf,
+    /// Sidecar: YAML config with rust_sitemapper_repo (default: server/config.yaml)
+    #[arg(long, default_value = "server/config.yaml")]
+    server_config: PathBuf,
+    /// Sidecar: repo root used as the working directory for the import script (default: .)
+    #[arg(long, default_value = ".")]
+    repo_root: PathBuf,
+    /// Parity helper: print the sidecar aggregate and job statuses as JSON
+    #[arg(long)]
+    sidecar_dump: bool,
+    /// Parity helper: JSON object pid -> bool used instead of real process probes for --sidecar-dump
+    #[arg(long, value_name = "JSON")]
+    sidecar_liveness: Option<PathBuf>,
 }
 
 fn crawl(cli: &Cli, urls_file: &std::path::Path) -> Result<i32> {
@@ -161,6 +182,41 @@ fn analyze(cli: &Cli, name: &str) -> Result<i32> {
     }
 }
 
+fn sidecar_liveness(path: Option<&std::path::Path>) -> Result<Box<dyn Fn(u32) -> bool + Send + Sync>> {
+    match path {
+        None => Ok(Box::new(url_organizer::sidecar::jobs::is_pid_alive)),
+        Some(p) => {
+            let map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(p)?)?;
+            Ok(Box::new(move |pid| map.get(&pid.to_string()).and_then(serde_json::Value::as_bool).unwrap_or(false)))
+        }
+    }
+}
+
+fn sidecar_dump(cli: &Cli) -> Result<i32> {
+    use url_organizer::sidecar::{aggregator, jobs};
+    let liveness = sidecar_liveness(cli.sidecar_liveness.as_deref())?;
+    let procs = std::sync::Mutex::new(std::collections::HashMap::new());
+    let aggregate = aggregator::aggregate_all(&cli.results_dir).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let listed = jobs::list_jobs(&cli.jobs_dir, &procs, liveness.as_ref()).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let out = serde_json::json!({ "aggregate": aggregate, "jobs": listed });
+    println!("{}", url_organizer::pyjson::dumps_indent(&out, 2));
+    Ok(0)
+}
+
+fn serve(cli: &Cli, addr: &str) -> Result<i32> {
+    use url_organizer::sidecar::{AppState, router};
+    let state =
+        AppState::new(cli.results_dir.clone(), cli.jobs_dir.clone(), cli.server_config.clone(), cli.repo_root.clone());
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    rt.block_on(async {
+        let listener = tokio::net::TcpListener::bind(addr).await?;
+        println!("sidecar listening on http://{addr}");
+        axum::serve(listener, router(state)).await?;
+        Ok::<(), anyhow::Error>(())
+    })?;
+    Ok(0)
+}
+
 fn real_main() -> Result<i32> {
     let cli = Cli::parse();
     if let Some(p) = &cli.probe {
@@ -171,6 +227,12 @@ fn real_main() -> Result<i32> {
     }
     if let Some(name) = &cli.analyze {
         return analyze(&cli, name);
+    }
+    if let Some(addr) = &cli.serve {
+        return serve(&cli, addr);
+    }
+    if cli.sidecar_dump {
+        return sidecar_dump(&cli);
     }
     if let Some(urls_file) = &cli.crawl {
         return crawl(&cli, urls_file);
