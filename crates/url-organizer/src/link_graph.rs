@@ -8,6 +8,7 @@
 //! tolerance; integer and structural output exact).
 use crate::page::PageContent;
 use anyhow::{Result, bail};
+use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -360,6 +361,443 @@ pub fn analyze(pages: &[PageContent]) -> Result<Value> {
     analysis.insert("page_types".into(), Value::Object(pt));
 
     Ok(Value::Object(analysis))
+}
+
+/// Heap element of networkx's `_HeapElement`: ordered by priority, then by the element (a node-name pair).
+#[derive(Clone, Copy)]
+struct HeapEl {
+    pri: f64,
+    el: (usize, usize),
+}
+
+/// networkx `MappedQueue`: a binary min-heap keyed by element, with the same sift code, so that the
+/// sequence of operations (and hence which entry is the maximum) matches networkx exactly.
+struct MappedQueue {
+    heap: Vec<HeapEl>,
+    pos: HashMap<(usize, usize), usize>,
+}
+
+impl MappedQueue {
+    fn new(items: Vec<HeapEl>, rk: &[usize]) -> Self {
+        let mut q = MappedQueue { heap: items, pos: HashMap::new() };
+        let n = q.heap.len();
+        for i in (0..n / 2).rev() {
+            q.siftup(i, rk);
+        }
+        q.pos = q.heap.iter().enumerate().map(|(i, h)| (h.el, i)).collect();
+        q
+    }
+
+    fn len(&self) -> usize {
+        self.heap.len()
+    }
+
+    fn lt(a: &HeapEl, b: &HeapEl, rk: &[usize]) -> bool {
+        if a.pri == b.pri { (rk[a.el.0], rk[a.el.1]) < (rk[b.el.0], rk[b.el.1]) } else { a.pri < b.pri }
+    }
+
+    fn push(&mut self, el: (usize, usize), pri: f64, rk: &[usize]) -> bool {
+        if self.pos.contains_key(&el) {
+            return false;
+        }
+        let p = self.heap.len();
+        self.heap.push(HeapEl { pri, el });
+        self.pos.insert(el, p);
+        self.siftdown(0, p, rk);
+        true
+    }
+
+    fn pop(&mut self, rk: &[usize]) -> HeapEl {
+        let top = self.heap[0];
+        self.pos.remove(&top.el);
+        if self.heap.len() == 1 {
+            self.heap.pop();
+            return top;
+        }
+        let last = self.heap.pop().expect("non-empty");
+        self.heap[0] = last;
+        self.pos.insert(last.el, 0);
+        self.siftup(0, rk);
+        top
+    }
+
+    fn update(&mut self, key: (usize, usize), new: HeapEl, rk: &[usize]) {
+        let p = self.pos[&key];
+        self.heap[p] = new;
+        self.pos.remove(&key);
+        self.pos.insert(new.el, p);
+        self.siftup(p, rk);
+    }
+
+    fn remove(&mut self, key: (usize, usize), rk: &[usize]) {
+        let p = self.pos.remove(&key).expect("element present");
+        if p == self.heap.len() - 1 {
+            self.heap.pop();
+            return;
+        }
+        let last = self.heap.pop().expect("non-empty");
+        self.heap[p] = last;
+        self.pos.insert(last.el, p);
+        self.siftup(p, rk);
+    }
+
+    fn siftup(&mut self, mut pos: usize, rk: &[usize]) {
+        let end = self.heap.len();
+        let newitem = self.heap[pos];
+        let mut child = 2 * pos + 1;
+        while child < end {
+            let mut c = child;
+            let right = child + 1;
+            if right < end && !Self::lt(&self.heap[child], &self.heap[right], rk) {
+                c = right;
+            }
+            self.heap[pos] = self.heap[c];
+            self.pos.insert(self.heap[pos].el, pos);
+            pos = c;
+            child = 2 * pos + 1;
+        }
+        while pos > 0 {
+            let parent = (pos - 1) >> 1;
+            if !Self::lt(&newitem, &self.heap[parent], rk) {
+                break;
+            }
+            self.heap[pos] = self.heap[parent];
+            self.pos.insert(self.heap[pos].el, pos);
+            pos = parent;
+        }
+        self.heap[pos] = newitem;
+        self.pos.insert(newitem.el, pos);
+    }
+
+    fn siftdown(&mut self, start: usize, mut pos: usize, rk: &[usize]) {
+        let newitem = self.heap[pos];
+        while pos > start {
+            let parent = (pos - 1) >> 1;
+            if !Self::lt(&newitem, &self.heap[parent], rk) {
+                break;
+            }
+            self.heap[pos] = self.heap[parent];
+            self.pos.insert(self.heap[pos].el, pos);
+            pos = parent;
+        }
+        self.heap[pos] = newitem;
+        self.pos.insert(newitem.el, pos);
+    }
+}
+
+/// NOT WIRED YET: `run` does not emit `communities`. Parity fails on corpora where two merge gains are equal
+/// in float arithmetic: networkx's heap then picks a different pair than this port (see DECISIONS).
+///
+/// `detect_communities`: networkx `greedy_modularity_communities` (Clauset-Newman-Moore) with the
+/// Python defaults (cutoff 1, best_n = N). This follows networkx's generator step by step, including its
+/// max-heap bookkeeping (which does not always select the global best gain). Returns the partition as
+/// lists of node indices in networkx's community order (node order of the surviving representative,
+/// stable-sorted by size, descending), or None when the graph has no edges (Python's modularity() then
+/// fails and the key is dropped).
+///
+/// Parity: member order inside a community is hash-dependent in Python and is not reproduced. Set
+/// iteration over neighbours (also hash-dependent) is replaced by index order; the driver checks
+/// that this does not change the result.
+pub fn greedy_partition(g: &Graph) -> Option<Vec<Vec<usize>>> {
+    let n = g.len();
+    // undirected view, adjacency in networkx insertion order (DiGraph.to_undirected)
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for u in 0..n {
+        for &v in &g.succ[u] {
+            if !adj[u].contains(&v) {
+                adj[u].push(v);
+            }
+            if !adj[v].contains(&u) {
+                adj[v].push(u);
+            }
+        }
+    }
+    // G.edges(): each undirected edge once, as (n, nbr) for the first endpoint in node order
+    let mut m = 0_usize;
+    let mut dq_dict: Vec<IndexMap<usize, f64>> = vec![IndexMap::new(); n];
+    let mut seen = vec![false; n];
+    for u in 0..n {
+        for &v in &adj[u] {
+            if !seen[v] {
+                m += 1;
+                if u != v {
+                    *dq_dict[u].entry(v).or_insert(0.0) += 1.0;
+                    *dq_dict[v].entry(u).or_insert(0.0) += 1.0;
+                }
+            }
+        }
+        seen[u] = true;
+    }
+    if m == 0 {
+        return None;
+    }
+    let deg: Vec<f64> = (0..n).map(|u| (adj[u].len() + usize::from(adj[u].contains(&u))) as f64).collect();
+    let q0 = 1.0 / m as f64;
+    let mut a: Vec<f64> = deg.iter().map(|d| d * q0 * 0.5).collect();
+    for u in 0..n {
+        let keys: Vec<usize> = dq_dict[u].keys().cloned().collect();
+        for v in keys {
+            let wt = dq_dict[u][&v];
+            dq_dict[u].insert(v, q0 * wt - (a[u] * a[v] + a[u] * a[v]));
+        }
+    }
+    // rank of node names (networkx compares (u, v) tuples of strings)
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&x, &y| g.nodes[x].cmp(&g.nodes[y]));
+    let mut rk = vec![0_usize; n];
+    for (r, &i) in order.iter().enumerate() {
+        rk[i] = r;
+    }
+
+    let mut dq_heap: Vec<MappedQueue> = (0..n)
+        .map(|u| {
+            let items: Vec<HeapEl> = dq_dict[u].iter().map(|(&v, &dq)| HeapEl { pri: -dq, el: (u, v) }).collect();
+            MappedQueue::new(items, &rk)
+        })
+        .collect();
+    let mut h = MappedQueue::new((0..n).filter(|&u| dq_heap[u].len() > 0).map(|u| dq_heap[u].heap[0]).collect(), &rk);
+    let mut alive = vec![true; n];
+    let mut members: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
+    let mut n_alive = n;
+
+    loop {
+        if n_alive <= 1 || h.len() <= 1 {
+            break;
+        }
+        let top = h.pop(&rk);
+        let dq = -top.pri;
+        let (u, v) = top.el;
+        if dq < 0.0 {
+            break;
+        }
+        // generator body after `yield dq`
+        dq_heap[u].pop(&rk);
+        if dq_heap[u].len() > 0 {
+            let t = dq_heap[u].heap[0];
+            h.push(t.el, t.pri, &rk);
+        }
+        if dq_heap[v].len() > 0 && dq_heap[v].heap[0].el == (v, u) {
+            h.remove((v, u), &rk);
+            dq_heap[v].remove((v, u), &rk);
+            if dq_heap[v].len() > 0 {
+                let t = dq_heap[v].heap[0];
+                h.push(t.el, t.pri, &rk);
+            }
+        } else {
+            dq_heap[v].remove((v, u), &rk);
+        }
+        let moved = std::mem::take(&mut members[u]);
+        members[v].extend(moved);
+        alive[u] = false;
+        n_alive -= 1;
+
+        let u_nbrs: HashSet<usize> = dq_dict[u].keys().cloned().collect();
+        let v_nbrs: HashSet<usize> = dq_dict[v].keys().cloned().collect();
+        let mut all_nbrs: Vec<usize> = u_nbrs.union(&v_nbrs).cloned().filter(|&w| w != u && w != v).collect();
+        all_nbrs.sort_unstable();
+        for &w in &all_nbrs {
+            let dq_vw = if u_nbrs.contains(&w) && v_nbrs.contains(&w) {
+                dq_dict[v][&w] + dq_dict[u][&w]
+            } else if v_nbrs.contains(&w) {
+                dq_dict[v][&w] - (a[u] * a[w] + a[w] * a[u])
+            } else {
+                dq_dict[u][&w] - (a[v] * a[w] + a[w] * a[v])
+            };
+            for (row, col) in [(v, w), (w, v)] {
+                dq_dict[row].insert(col, dq_vw);
+                let d_oldmax = if dq_heap[row].len() > 0 { Some(dq_heap[row].heap[0]) } else { None };
+                let d = (row, col);
+                let d_negdq = -dq_vw;
+                if v_nbrs.contains(&w) {
+                    dq_heap[row].update(d, HeapEl { pri: d_negdq, el: d }, &rk);
+                } else {
+                    dq_heap[row].push(d, d_negdq, &rk);
+                }
+                match d_oldmax {
+                    None => {
+                        h.push(d, d_negdq, &rk);
+                    }
+                    Some(old) => {
+                        let row_max = dq_heap[row].heap[0];
+                        if old.el != row_max.el || old.pri != row_max.pri {
+                            h.update(old.el, row_max, &rk);
+                        }
+                    }
+                }
+            }
+        }
+        let u_keys: Vec<usize> = dq_dict[u].keys().cloned().collect();
+        for w in u_keys {
+            dq_dict[w].shift_remove(&u);
+            if w != v {
+                for (row, col) in [(w, u), (u, w)] {
+                    if dq_heap[row].len() > 0 && dq_heap[row].heap[0].el == (row, col) {
+                        dq_heap[row].remove((row, col), &rk);
+                        h.remove((row, col), &rk);
+                        if dq_heap[row].len() > 0 {
+                            let t = dq_heap[row].heap[0];
+                            h.push(t.el, t.pri, &rk);
+                        }
+                    } else {
+                        dq_heap[row].remove((row, col), &rk);
+                    }
+                }
+            }
+        }
+        dq_dict[u].clear();
+        dq_heap[u] = MappedQueue::new(Vec::new(), &rk);
+        a[v] += a[u];
+        a[u] = 0.0;
+    }
+
+    let mut out: Vec<Vec<usize>> = (0..n)
+        .filter(|&c| alive[c])
+        .map(|c| {
+            let mut v = members[c].clone();
+            v.sort_unstable();
+            v
+        })
+        .collect();
+    out.sort_by_key(|x| std::cmp::Reverse(x.len()));
+    Some(out)
+}
+
+/// The `communities` block: `communities` (sorted by size, descending), `total_communities`,
+/// `modularity` (networkx `modularity` with resolution 1).
+pub fn communities(g: &Graph) -> Option<Value> {
+    let parts = greedy_partition(g)?;
+    let mut und: HashSet<(usize, usize)> = HashSet::new();
+    for (u, outs) in g.succ.iter().enumerate() {
+        for &v in outs {
+            und.insert((u.min(v), u.max(v)));
+        }
+    }
+    let m = und.len() as f64;
+    let mut deg = vec![0_usize; g.len()];
+    for &(x, y) in &und {
+        if x == y {
+            deg[x] += 2;
+        } else {
+            deg[x] += 1;
+            deg[y] += 1;
+        }
+    }
+    let mut modularity = 0.0_f64;
+    let mut list = Vec::new();
+    for (idx, part) in parts.iter().enumerate() {
+        let set: HashSet<usize> = part.iter().cloned().collect();
+        let inner = und.iter().filter(|(x, y)| set.contains(x) && set.contains(y)).count() as f64;
+        let dsum: usize = part.iter().map(|&u| deg[u]).sum();
+        modularity += inner / m - (dsum as f64 / (2.0 * m)).powi(2);
+        list.push(json!({
+            "id": idx,
+            "size": part.len(),
+            "members": part.iter().map(|&u| g.nodes[u].clone()).collect::<Vec<String>>(),
+        }));
+    }
+    Some(json!({
+        "communities": list,
+        "total_communities": parts.len(),
+        "modularity": modularity,
+    }))
+}
+
+/// `nx.write_gexf(G)` (networkx 3.6, GEXF 1.2draft, pretty printed). Node attributes are the last page
+/// values for each node: `title` (string) and `status_code` (long). networkx cannot write a None value, so
+/// a page with no title makes the Python export raise `TypeError` after the JSON is already saved; the port
+/// does the same.
+pub fn gexf(g: &Graph, pages: &[PageContent], today: &str) -> Result<String> {
+    let mut attrs: HashMap<&str, (Option<String>, i64)> = HashMap::new();
+    for p in pages {
+        let v = p.to_value();
+        attrs.insert(p.url(), (v["title"].as_str().map(str::to_string), v["status_code"].as_i64().unwrap_or(0)));
+    }
+    for (title, _) in attrs.values() {
+        if title.is_none() {
+            bail!("attribute value type is not allowed: <class 'NoneType'>");
+        }
+    }
+    let mut x = String::new();
+    x.push_str("<?xml version='1.0' encoding='utf-8'?>\n");
+    x.push_str("<gexf xmlns=\"http://www.gexf.net/1.2draft\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://www.gexf.net/1.2draft http://www.gexf.net/1.2draft/gexf.xsd\" version=\"1.2\">\n");
+    x.push_str(&format!("  <meta lastmodifieddate=\"{today}\">\n"));
+    x.push_str(&format!("    <creator>NetworkX {NETWORKX_VERSION}</creator>\n"));
+    x.push_str("  </meta>\n");
+    x.push_str("  <graph defaultedgetype=\"directed\" mode=\"static\" name=\"\">\n");
+    x.push_str("    <attributes mode=\"static\" class=\"node\">\n");
+    x.push_str("      <attribute id=\"0\" title=\"title\" type=\"string\" />\n");
+    x.push_str("      <attribute id=\"1\" title=\"status_code\" type=\"long\" />\n");
+    x.push_str("    </attributes>\n");
+    x.push_str("    <nodes>\n");
+    for (i, name) in g.nodes.iter().enumerate() {
+        let id = attr_escape(name);
+        match attrs.get(name.as_str()) {
+            Some((title, status)) => {
+                x.push_str(&format!("      <node id=\"{id}\" label=\"{id}\">\n        <attvalues>\n"));
+                x.push_str(&format!(
+                    "          <attvalue for=\"0\" value=\"{}\" />\n",
+                    attr_escape(title.as_deref().unwrap_or(""))
+                ));
+                x.push_str(&format!("          <attvalue for=\"1\" value=\"{status}\" />\n"));
+                x.push_str("        </attvalues>\n      </node>\n");
+            }
+            None => x.push_str(&format!("      <node id=\"{id}\" label=\"{id}\" />\n")),
+        }
+        let _ = i;
+    }
+    x.push_str("    </nodes>\n");
+    let mut edges = Vec::new();
+    for (u, outs) in g.succ.iter().enumerate() {
+        for &v in outs {
+            edges.push((u, v));
+        }
+    }
+    if edges.is_empty() {
+        x.push_str("    <edges />\n");
+    } else {
+        x.push_str("    <edges>\n");
+        for (k, (u, v)) in edges.iter().enumerate() {
+            x.push_str(&format!(
+                "      <edge source=\"{}\" target=\"{}\" id=\"{k}\" />\n",
+                attr_escape(&g.nodes[*u]),
+                attr_escape(&g.nodes[*v])
+            ));
+        }
+        x.push_str("    </edges>\n");
+    }
+    x.push_str("  </graph>\n</gexf>\n");
+    Ok(x)
+}
+
+/// networkx version written into GEXF `creator` (the version the parity oracle ran with).
+const NETWORKX_VERSION: &str = "3.6.1";
+
+/// ElementTree attribute escaping (`&`, `<`, `>`, `"`, and CR, LF, TAB as character references).
+fn attr_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\r' => out.push_str("&#13;"),
+            '\n' => out.push_str("&#10;"),
+            '\t' => out.push_str("&#09;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Full `LinkGraphAnalyzer.analyze` output step: writes `link_graph_analysis.json`, then `graph.gexf`.
+pub fn run(pages: &[PageContent], out_dir: &Path) -> Result<Value> {
+    let g = build_graph(pages)?;
+    let analysis = analyze(pages)?;
+    save(&analysis, out_dir)?;
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    std::fs::write(out_dir.join("graph.gexf"), gexf(&g, pages, &today)?)?;
+    Ok(analysis)
 }
 
 /// Writes `link_graph_analysis.json` (indent 2, like the Python `json.dump(..., indent=2)`).

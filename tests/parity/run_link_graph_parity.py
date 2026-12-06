@@ -10,8 +10,9 @@ Compared per corpus (all generated, deterministic):
   * top-10 lists: scores compared pairwise within ABS_TOL; a URL may differ only where the two
     scores at that position are within ABS_TOL of each other (ties are ordered arbitrarily by
     networkx, which iterates sets for closeness across components).
-Not compared: `communities` (not ported) and `graph.gexf` (not ported); the Python output
-is stripped of `communities` before comparing.
+Compared: `graph.gexf` byte for byte (lastmodifieddate normalised).
+Not compared: `communities`. The Rust port does not emit it yet: networkx's greedy-modularity max-heap
+picks a different merge when two candidate gains are equal in float arithmetic (see DECISIONS).
 Both sides must fail on an empty page list (networkx raises on the null graph).
 """
 import contextlib
@@ -66,6 +67,7 @@ def make_pages(n: int, seed: int, density: float) -> list[dict]:
 
 def corpora() -> list[tuple[str, list[dict]]]:
     out = [("empty", [])]
+    out.append(("untitled", [{**p, "title": None} for p in make_pages(6, 3, 0.3)]))  # Python gexf raises
     out.append(("single", make_pages(1, 1, 0.0)))
     out.append(("no-edges", make_pages(7, 2, 0.0)))
     for i, (n, dens) in enumerate([(5, 0.5), (12, 0.3), (40, 0.1), (60, 0.05), (30, 0.6), (80, 0.02)]):
@@ -93,7 +95,6 @@ def run_python(pages: list[dict], out_dir: Path):
         analyzer = LinkGraphAnalyzer(out_dir)
         analysis = analyzer.analyze(objs)
         graph = analyzer.build_graph(objs)
-    analysis.pop("communities", None)
     import networkx as nx
     hubs, auths = analyzer.compute_hits(graph)
     full = {
@@ -174,6 +175,20 @@ def compare(py, rs, path="") -> str | None:
     return None
 
 
+def compare_gexf(py_file: Path, rs_file: Path) -> str | None:
+    """Byte-exact GEXF apart from the lastmodifieddate date (the day the file was written)."""
+    import re
+    norm = lambda s: re.sub(r'lastmodifieddate="[0-9-]+"', 'lastmodifieddate="DATE"', s)
+    a = norm(py_file.read_text(encoding="utf-8"))
+    b = norm(rs_file.read_text(encoding="utf-8"))
+    if a != b:
+        for i, (x, y) in enumerate(zip(a.splitlines(), b.splitlines())):
+            if x != y:
+                return f"graph.gexf line {i + 1}: {x!r} != {y!r}"
+        return f"graph.gexf: line count {len(a.splitlines())} != {len(b.splitlines())}"
+    return None
+
+
 def main() -> int:
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -207,7 +222,12 @@ def main() -> int:
                 py.pop("hits", None)
                 rs.pop("hits", None)
                 print(f"NOTE {name}: hits not compared (no edges or degenerate top singular value)")
+            # communities: not emitted by the port yet (see DECISIONS: greedy-modularity heap ties)
+            py.pop("communities", None)
+            rs.pop("communities", None)
             msg = compare(py, rs)
+            if msg is None:
+                msg = compare_gexf(py_out / "graph.gexf", rs_out / "graph.gexf")
             print(f"{'FAIL' if msg else 'PASS'} {name}" + (f": {msg}" if msg else ""))
             failures += 1 if msg else 0
     print("RESULT:", "PASS" if failures == 0 else f"FAIL ({failures})")

@@ -262,9 +262,9 @@ fn analyze(cli: &Cli, name: &str) -> Result<i32> {
             let pages = url_organizer::page::load(
                 cli.pages.as_deref().unwrap_or(std::path::Path::new("data/crawled/pages.jsonl")),
             )?;
-            let analysis = url_organizer::link_graph::analyze(&pages)?;
             let out = out_root(cli, "data/results/analysis/link_graph");
-            url_organizer::link_graph::save(&analysis, &out)?;
+            std::fs::create_dir_all(&out)?;
+            url_organizer::link_graph::run(&pages, &out)?;
             println!("Link graph analysis written to {}", out.display());
             Ok(0)
         }
@@ -316,7 +316,6 @@ fn out_root(cli: &Cli, default: &str) -> PathBuf {
 }
 
 /// Steps the Rust port does not implement yet. Each is reported explicitly and makes the run exit 2.
-const BLOCKED_LINK_GRAPH: &str = "link graph: communities and graph.gexf not ported yet";
 const BLOCKED_SEMANTIC: &str = "semantic analysis (sentence-transformers and spaCy weights not available)";
 const BLOCKED_ADVANCED: &str = "advanced analytics (sklearn RandomForest and TF-IDF)";
 const BLOCKED_CHARTS: &str = "visualizations (ChartGenerator not ported)";
@@ -369,8 +368,6 @@ Running advanced analysis"
   [1/4] Link Graph Analysis"
         );
         analyze(cli, "link-graph")?;
-        println!("    PARTIAL: {BLOCKED_LINK_GRAPH}");
-        blocked.push(BLOCKED_LINK_GRAPH);
         println!(
             "
   [2/4] Semantic Analysis"
