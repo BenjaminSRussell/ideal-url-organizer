@@ -10,6 +10,18 @@ struct Cli {
     /// Run all organization methods
     #[arg(long)]
     all: bool,
+    /// Full pipeline: analysis, advanced, all methods, visualizations, unified report
+    #[arg(long)]
+    full: bool,
+    /// Advanced analysis (comprehensive report runs; blocked analyzers are reported)
+    #[arg(long)]
+    advanced: bool,
+    /// Visualizations (ChartGenerator is not ported yet; exits 2)
+    #[arg(long)]
+    visualize: bool,
+    /// Unified HTML report with the Python defaults (same as --report unified)
+    #[arg(long)]
+    unified_report: bool,
     /// Run a specific organization method
     #[arg(long)]
     method: Option<String>,
@@ -41,8 +53,8 @@ struct Cli {
     #[arg(long, default_value = "data/raw/urls.jsonl")]
     data: PathBuf,
     /// Output root (default: data/results/methods)
-    #[arg(long, default_value = "data/results/methods")]
-    out: PathBuf,
+    #[arg(long)]
+    out: Option<PathBuf>,
     /// YAML config providing url_parsing.tracker_params (default: config/global.yaml)
     #[arg(long, default_value = "config/global.yaml")]
     config: PathBuf,
@@ -121,7 +133,7 @@ fn run(cli: &Cli, id: &str) -> bool {
     };
     println!("\n{}", m.description);
     let ctx = Ctx { config: cli.config.clone() };
-    match m.run(&ctx, &cli.data, &cli.out.join(m.id)) {
+    match m.run(&ctx, &cli.data, &out_root(cli, "data/results/methods").join(m.id)) {
         Ok(_) => {
             println!("Completed successfully");
             true
@@ -137,7 +149,11 @@ fn report(cli: &Cli, name: &str) -> Result<i32> {
     use url_organizer::report_unified;
     let now = chrono::Local::now();
     if name == "comprehensive" {
-        let p = url_organizer::report_comprehensive::generate(&cli.analysis_dir, &cli.out, now)?;
+        let p = url_organizer::report_comprehensive::generate(
+            &cli.analysis_dir,
+            &out_root(cli, "data/results/reports"),
+            now,
+        )?;
         println!("Comprehensive report saved to: {}", p.display());
         return Ok(0);
     }
@@ -149,7 +165,7 @@ fn report(cli: &Cli, name: &str) -> Result<i32> {
         &cli.analysis_dir,
         &cli.viz_dir,
         &cli.template_dir,
-        &cli.out,
+        &out_root(cli, "data/results/unified_reports"),
         &now.format("%Y-%m-%d %H:%M:%S").to_string(),
         &now.format("%Y%m%d_%H%M%S").to_string(),
     )?;
@@ -171,8 +187,9 @@ fn analyze(cli: &Cli, name: &str) -> Result<i32> {
         "data-quality" => {
             let recs = records::load(&cli.data)?;
             let analysis = analyzers::analyze_data_quality(&recs, &UrlParser::new(&[]))?;
-            analyzers::save_data_quality(&analysis, &cli.out)?;
-            println!("Data quality report written to {}", cli.out.display());
+            let out = out_root(cli, "data/results/analysis");
+            analyzers::save_data_quality(&analysis, &out)?;
+            println!("Data quality report written to {}", out.display());
             Ok(0)
         }
         other => {
@@ -217,6 +234,147 @@ fn serve(cli: &Cli, addr: &str) -> Result<i32> {
     Ok(0)
 }
 
+/// Output root for a mode: `--out` if given, otherwise the Python default for that mode.
+fn out_root(cli: &Cli, default: &str) -> PathBuf {
+    cli.out.clone().unwrap_or_else(|| PathBuf::from(default))
+}
+
+/// Steps the Rust port does not implement yet. Each is reported explicitly and makes the run exit 2.
+const BLOCKED_LINK_GRAPH: &str = "link graph analysis (networkx communities, HITS, betweenness, GEXF bytes)";
+const BLOCKED_SEMANTIC: &str = "semantic analysis (sentence-transformers and spaCy weights not available)";
+const BLOCKED_ADVANCED: &str = "advanced analytics (sklearn RandomForest and TF-IDF)";
+const BLOCKED_CHARTS: &str = "visualizations (ChartGenerator not ported)";
+
+/// `run_all_methods`: every method, then the success count and the failed list.
+fn run_all(cli: &Cli) -> i32 {
+    println!(
+        "
+Running all organization methods"
+    );
+    let start = std::time::Instant::now();
+    let mut failed: Vec<&str> = Vec::new();
+    for m in METHODS {
+        if !run(cli, m.id) {
+            failed.push(m.id);
+        }
+    }
+    let ok = METHODS.len() - failed.len();
+    println!(
+        "
+Completed {ok}/{} methods in {:.2}s",
+        METHODS.len(),
+        start.elapsed().as_secs_f64()
+    );
+    if !failed.is_empty() {
+        println!(
+            "
+Failed methods:"
+        );
+        for id in &failed {
+            println!("  {id}");
+        }
+        return 1;
+    }
+    0
+}
+
+/// `run_advanced_analysis`: link graph and semantic steps run only when crawled pages exist.
+fn advanced(cli: &Cli) -> Result<i32> {
+    println!(
+        "
+Running advanced analysis"
+    );
+    let pages = std::path::Path::new("data/crawled/pages.jsonl");
+    let has_pages = std::fs::read_to_string(pages).map(|t| t.lines().any(|l| !l.trim().is_empty())).unwrap_or(false);
+    let mut blocked: Vec<&str> = Vec::new();
+    if has_pages {
+        println!(
+            "
+  [1/4] Link Graph Analysis"
+        );
+        println!("    BLOCKED: {BLOCKED_LINK_GRAPH}");
+        blocked.push(BLOCKED_LINK_GRAPH);
+        println!(
+            "
+  [2/4] Semantic Analysis"
+        );
+        println!("    BLOCKED: {BLOCKED_SEMANTIC}");
+        blocked.push(BLOCKED_SEMANTIC);
+    }
+    println!(
+        "
+  [3/4] Advanced Analytics"
+    );
+    println!("    BLOCKED: {BLOCKED_ADVANCED}");
+    blocked.push(BLOCKED_ADVANCED);
+    println!(
+        "
+  [4/4] Generating Comprehensive Report"
+    );
+    let code = report(cli, "comprehensive")?;
+    Ok(if blocked.is_empty() { code } else { 2 })
+}
+
+/// `run_visualization`: not ported, reported as blocked.
+fn visualize() -> i32 {
+    println!(
+        "
+Generating visualizations"
+    );
+    println!("  BLOCKED: {BLOCKED_CHARTS}");
+    2
+}
+
+/// `run_unified_report`: the unified HTML report with the Python default directories.
+fn unified(cli: &Cli) -> Result<i32> {
+    println!(
+        "
+Generating unified HTML report"
+    );
+    let code = report(cli, "unified")?;
+    if code == 0 {
+        let latest = out_root(cli, "data/results/unified_reports").join("unified_report_latest.html");
+        let abs = std::path::absolute(&latest).unwrap_or(latest);
+        println!(
+            "
+[+] Unified report generated successfully"
+        );
+        println!("[+] Open in browser: file://{}", abs.display());
+    } else {
+        println!(
+            "
+[-] Failed to generate unified report"
+        );
+    }
+    Ok(code)
+}
+
+/// `run_full_pipeline`: every step in order. A blocked step makes the whole run exit 2, after the others ran.
+fn full(cli: &Cli) -> Result<i32> {
+    println!(
+        "
+Full pipeline: analysis, advanced analytics, methods, visualization, and unified report"
+    );
+    let start = std::time::Instant::now();
+    println!(
+        "
+Running data quality analysis"
+    );
+    let analysis = analyze(cli, "data-quality")?;
+    let adv = advanced(cli)?;
+    let methods = run_all(cli);
+    let charts = visualize();
+    let uni = unified(cli)?;
+    println!(
+        "
+Pipeline complete in {:.2}s",
+        start.elapsed().as_secs_f64()
+    );
+    println!("Results: {}", std::path::absolute("data/results").unwrap_or_default().display());
+    let codes = [analysis, adv, methods, charts, uni];
+    Ok(if codes.contains(&2) { 2 } else { codes.into_iter().max().unwrap_or(0) })
+}
+
 fn real_main() -> Result<i32> {
     let cli = Cli::parse();
     if let Some(p) = &cli.probe {
@@ -234,6 +392,18 @@ fn real_main() -> Result<i32> {
     if cli.sidecar_dump {
         return sidecar_dump(&cli);
     }
+    if cli.full {
+        return full(&cli);
+    }
+    if cli.advanced {
+        return advanced(&cli);
+    }
+    if cli.visualize {
+        return Ok(visualize());
+    }
+    if cli.unified_report {
+        return unified(&cli);
+    }
     if let Some(urls_file) = &cli.crawl {
         return crawl(&cli, urls_file);
     }
@@ -245,7 +415,7 @@ fn real_main() -> Result<i32> {
 {}",
                 m.description
             );
-            match m.run(pages, &cli.out.join(m.id)) {
+            match m.run(pages, &out_root(&cli, "data/results/methods").join(m.id)) {
                 Ok(_) => {
                     println!("Completed successfully");
                     ok += 1;
@@ -269,15 +439,7 @@ Completed {ok}/{} page methods",
         return Ok(0);
     }
     if cli.all {
-        println!("\nRunning all organization methods");
-        let mut ok = 0;
-        for m in METHODS {
-            if run(&cli, m.id) {
-                ok += 1;
-            }
-        }
-        println!("\nCompleted {ok}/{} methods", METHODS.len());
-        return Ok(if ok == METHODS.len() { 0 } else { 1 });
+        return Ok(run_all(&cli));
     }
     if let Some(id) = &cli.method {
         return Ok(if run(&cli, id) { 0 } else { 1 });
