@@ -1,4 +1,4 @@
-"""Parity driver for the page-level organizers (methods 22-24, PageContent input).
+"""Parity driver for the page-level organizers (methods 22-25, PageContent input).
 
 Run from the repo root:  python tests/parity/run_page_parity.py [path/to/url-organizer-binary]
 
@@ -28,6 +28,7 @@ PY_METHODS = [
     ("method_22_by_http_status", "src.organizers.method_22_by_http_status", "ByHTTPStatusOrganizer"),
     ("method_23_by_schema_org_type", "src.organizers.method_23_by_schema_org_type", "BySchemaOrgTypeOrganizer"),
     ("method_24_by_page_authority", "src.organizers.method_24_by_page_authority", "ByPageAuthorityOrganizer"),
+    ("method_25_by_semantic_similarity", "src.organizers.method_25_by_semantic_similarity", "BySemanticSimilarityOrganizer"),
 ]
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, str(ROOT))
@@ -81,6 +82,7 @@ def run_python(pages_file: Path, outroot: Path) -> dict:
     from src.core.web_crawler import PageContent
 
     pages = [PageContent(**json.loads(line)) for line in pages_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+    os.environ["IDEAL_URL_STUB_EMBEDDER"] = "1"  # method 25: stub embedder only (no model weights)
     status = {}
     for name, mod, cls_name in PY_METHODS:
         cls = getattr(importlib.import_module(mod), cls_name)

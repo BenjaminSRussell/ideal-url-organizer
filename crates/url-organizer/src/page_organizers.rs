@@ -1,7 +1,6 @@
 //! Ports of the page-level organizers `method_22_by_http_status`, `method_23_by_schema_org_type`
 //! and `method_24_by_page_authority` (they consume `PageContent`, not URL records).
-//! Method 25 (semantic similarity: sentence embeddings + scikit-learn KMeans) is NOT ported yet,
-//! see the PR body and `DECISIONS_FOR_REVIEW.md`.
+//! Method 25 (semantic similarity) is in `semantic_cluster.rs`: stub embedder + sklearn-style KMeans.
 use crate::page::{self, PageContent};
 use crate::pyjson::dumps_indent;
 use anyhow::{Result, bail};
@@ -23,7 +22,16 @@ pub const PAGE_METHODS: &[PageMethod] = &[
     PageMethod { id: "method_22_by_http_status", description: "Organize by HTTP Status Code", run: m22 },
     PageMethod { id: "method_23_by_schema_org_type", description: "Organize by Schema.org Type", run: m23 },
     PageMethod { id: "method_24_by_page_authority", description: "Organize by Page Authority (PageRank)", run: m24 },
+    PageMethod {
+        id: "method_25_by_semantic_similarity",
+        description: "Organize by Semantic Similarity (stub embedder)",
+        run: m25,
+    },
 ];
+
+fn m25(pages: &[PageContent], out: &Path) -> Result<Value> {
+    crate::semantic_cluster::method_25(pages, out)
+}
 
 impl PageMethod {
     /// Mirrors the Python flow: create the output dir (`__init__`), load pages, organize, save.
