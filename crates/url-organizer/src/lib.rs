@@ -1,3 +1,4 @@
+pub mod analyzers;
 pub mod config;
 pub mod organizers;
 pub mod page;

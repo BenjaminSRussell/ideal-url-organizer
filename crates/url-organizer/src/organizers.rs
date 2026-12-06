@@ -235,7 +235,7 @@ fn m10(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
 }
 
 /// Python `str.isalnum()`: letters (L*) or numbers (N*).
-fn py_isalnum(c: char) -> bool {
+pub fn py_isalnum(c: char) -> bool {
     matches!(c.general_category_group(), GeneralCategoryGroup::Letter | GeneralCategoryGroup::Number)
 }
 

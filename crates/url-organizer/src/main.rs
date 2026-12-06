@@ -19,6 +19,9 @@ struct Cli {
     /// Parity helper: emit one JSON line of parse/canonical results per input record
     #[arg(long, value_name = "URLS_JSONL")]
     probe: Option<PathBuf>,
+    /// Analyzer to run over --data, writing its report into --out: data-quality
+    #[arg(long, value_name = "NAME")]
+    analyze: Option<String>,
     /// Page-level methods (22-24) over a JSONL of PageContent rows; writes to --out
     #[arg(long, value_name = "PAGES_JSONL")]
     pages: Option<PathBuf>,
@@ -53,10 +56,30 @@ fn run(cli: &Cli, id: &str) -> bool {
     }
 }
 
+fn analyze(cli: &Cli, name: &str) -> Result<i32> {
+    use url_organizer::{analyzers, parser::UrlParser, records};
+    match name {
+        "data-quality" => {
+            let recs = records::load(&cli.data)?;
+            let analysis = analyzers::analyze_data_quality(&recs, &UrlParser::new(&[]))?;
+            analyzers::save_data_quality(&analysis, &cli.out)?;
+            println!("Data quality report written to {}", cli.out.display());
+            Ok(0)
+        }
+        other => {
+            eprintln!("Error: Unknown analyzer '{other}' (available: data-quality)");
+            Ok(1)
+        }
+    }
+}
+
 fn real_main() -> Result<i32> {
     let cli = Cli::parse();
     if let Some(p) = &cli.probe {
         return probe(p);
+    }
+    if let Some(name) = &cli.analyze {
+        return analyze(&cli, name);
     }
     if let Some(pages) = &cli.pages {
         let mut ok = 0;
