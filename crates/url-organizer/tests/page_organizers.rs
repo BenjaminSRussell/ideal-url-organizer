@@ -1,4 +1,4 @@
-//! Page-level organizers (methods 22-24) on the PageContent fixture; byte-level parity against
+//! Page-level organizers (methods 22-25) on the PageContent fixture; byte-level parity against
 //! the Python originals is in tests/parity/run_page_parity.py.
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -9,9 +9,17 @@ fn fixture() -> PathBuf {
 }
 
 #[test]
-fn there_are_three_page_methods() {
+fn there_are_four_page_methods() {
     let ids: Vec<&str> = PAGE_METHODS.iter().map(|m| m.id).collect();
-    assert_eq!(ids, ["method_22_by_http_status", "method_23_by_schema_org_type", "method_24_by_page_authority"]);
+    assert_eq!(
+        ids,
+        [
+            "method_22_by_http_status",
+            "method_23_by_schema_org_type",
+            "method_24_by_page_authority",
+            "method_25_by_semantic_similarity"
+        ]
+    );
 }
 
 #[test]
