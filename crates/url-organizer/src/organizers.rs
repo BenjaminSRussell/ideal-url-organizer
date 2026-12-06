@@ -77,21 +77,30 @@ fn simple(
     save_groups(out, recs, &g, summary, fname)
 }
 
-fn m01(c: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
+fn g01(r: &[Record]) -> Result<Groups> {
     let p = UrlParser::default();
-    let _ = c;
     let mut g = Groups::new();
     for (i, x) in r.iter().enumerate() {
         add(&mut g, p.parse(&x.url)?.hostname, i);
     }
-    simple(o, r, g, "by_domain", "total_domains", "domains", |k| format!("{}.jsonl", k.replace([':', '/'], "_")))
+    Ok(g)
 }
 
-fn m02(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
+fn m01(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
+    simple(o, r, g01(r)?, "by_domain", "total_domains", "domains", |k| format!("{}.jsonl", k.replace([':', '/'], "_")))
+}
+
+/// Depth groups keyed by the integer depth (labels are `str(depth)` in the DB runner).
+fn g02(r: &[Record]) -> IndexMap<i64, Vec<usize>> {
     let mut g: IndexMap<i64, Vec<usize>> = IndexMap::new();
     for (i, x) in r.iter().enumerate() {
         g.entry(x.depth).or_default().push(i);
     }
+    g
+}
+
+fn m02(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
+    let g = g02(r);
     let (Some(min), Some(max)) = (g.keys().min().copied(), g.keys().max().copied()) else {
         bail!("min() arg is an empty sequence");
     };
@@ -108,14 +117,18 @@ fn m02(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
     Ok(summary)
 }
 
-fn m03(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
+fn g03(r: &[Record]) -> Result<Groups> {
     let p = UrlParser::default();
     let mut g = Groups::new();
     for (i, x) in r.iter().enumerate() {
         let (sub, dom, tld) = p.get_domain_parts(&x.url)?;
         add(&mut g, if sub.is_empty() { format!("<root>.{dom}.{tld}") } else { sub }, i);
     }
-    simple(o, r, g, "by_subdomain", "total_subdomains", "subdomains", |k| {
+    Ok(g)
+}
+
+fn m03(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
+    simple(o, r, g03(r)?, "by_subdomain", "total_subdomains", "subdomains", |k| {
         format!("{}.jsonl", k.replace('.', "_").replace(['<', '>'], ""))
     })
 }
@@ -176,24 +189,32 @@ fn m06(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
     })
 }
 
-fn m07(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
+fn g07(r: &[Record]) -> Result<Groups> {
     let p = UrlParser::default();
     let mut g = Groups::new();
     for (i, x) in r.iter().enumerate() {
         let (_, _, tld) = p.get_domain_parts(&x.url)?;
         add(&mut g, if tld.is_empty() { "<no_tld>".into() } else { tld }, i);
     }
-    simple(o, r, g, "by_tld", "total_tlds", "tlds", |k| format!("{}.jsonl", strip_ab(k)))
+    Ok(g)
 }
 
-fn m08(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
+fn m07(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
+    simple(o, r, g07(r)?, "by_tld", "total_tlds", "tlds", |k| format!("{}.jsonl", strip_ab(k)))
+}
+
+fn g08(r: &[Record]) -> Result<Groups> {
     let p = UrlParser::default();
     let mut g = Groups::new();
     for (i, x) in r.iter().enumerate() {
         let s = p.parse(&x.url)?.scheme;
         add(&mut g, if s.is_empty() { "<no_protocol>".into() } else { s }, i);
     }
-    simple(o, r, g, "by_protocol", "total_protocols", "protocols", |k| format!("{}.jsonl", strip_ab(k)))
+    Ok(g)
+}
+
+fn m08(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
+    simple(o, r, g08(r)?, "by_protocol", "total_protocols", "protocols", |k| format!("{}.jsonl", strip_ab(k)))
 }
 
 fn m09(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
@@ -239,7 +260,7 @@ pub fn py_isalnum(c: char) -> bool {
     matches!(c.general_category_group(), GeneralCategoryGroup::Letter | GeneralCategoryGroup::Number)
 }
 
-fn m11(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
+fn g11(r: &[Record]) -> Result<Groups> {
     let p = UrlParser::default();
     let mut g = Groups::new();
     for (i, x) in r.iter().enumerate() {
@@ -255,7 +276,11 @@ fn m11(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
         }
         add(&mut g, ext, i);
     }
-    simple(o, r, g, "by_file_extension", "total_extensions", "extensions", |k| format!("{}.jsonl", strip_ab(k)))
+    Ok(g)
+}
+
+fn m11(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
+    simple(o, r, g11(r)?, "by_file_extension", "total_extensions", "extensions", |k| format!("{}.jsonl", strip_ab(k)))
 }
 
 fn m12(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
@@ -548,5 +573,46 @@ impl Method {
         fs::create_dir_all(out)?;
         let recs = crate::records::load(data)?;
         (self.run)(ctx, &recs, out)
+    }
+}
+
+/// `(label, record indexes)` pairs in the order the Python `organize()` dict yields them.
+pub type LabelGroups = Vec<(String, Vec<usize>)>;
+
+/// The six methods `src/results/runner.py` (METHOD_IMPORTS) can run, in its order.
+pub const RUNNER_METHODS: [&str; 6] = [
+    "method_01_by_domain",
+    "method_02_by_depth",
+    "method_03_by_subdomain",
+    "method_07_by_tld",
+    "method_08_by_protocol",
+    "method_11_by_file_extension",
+];
+
+/// Label groups that the Python `organize()` returns for a runner method, in its dict order
+/// (labels are `str(label)`). `None` when the method is not one of `RUNNER_METHODS`.
+pub fn label_groups(method_id: &str, recs: &[Record]) -> Result<Option<LabelGroups>> {
+    let groups: LabelGroups = match method_id {
+        "method_01_by_domain" => g01(recs)?.into_iter().collect(),
+        "method_02_by_depth" => g02(recs).into_iter().map(|(d, v)| (d.to_string(), v)).collect(),
+        "method_03_by_subdomain" => g03(recs)?.into_iter().collect(),
+        "method_07_by_tld" => g07(recs)?.into_iter().collect(),
+        "method_08_by_protocol" => g08(recs)?.into_iter().collect(),
+        "method_11_by_file_extension" => g11(recs)?.into_iter().collect(),
+        _ => return Ok(None),
+    };
+    Ok(Some(groups))
+}
+
+/// Look up a registered organizer by its id.
+pub fn find_method(id: &str) -> Option<&'static Method> {
+    METHODS.iter().find(|m| m.id == id)
+}
+
+impl Method {
+    /// Organize records that are already loaded and save the outputs into `out`.
+    pub fn organize(&self, ctx: &Ctx, recs: &[Record], out: &Path) -> Result<Value> {
+        fs::create_dir_all(out)?;
+        (self.run)(ctx, recs, out)
     }
 }

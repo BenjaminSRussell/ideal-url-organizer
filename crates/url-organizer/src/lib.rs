@@ -12,5 +12,7 @@ pub mod records;
 pub mod registry;
 pub mod report_comprehensive;
 pub mod report_unified;
+pub mod results_db;
+pub mod results_runner;
 pub mod sidecar;
 pub mod urlparse;

@@ -127,9 +127,24 @@ struct Cli {
     /// Fail if docs/METHODS.md has drifted from the organizers
     #[arg(long)]
     check_methods_md: bool,
-    /// Run organizers into the SQLite results DB (not ported: needs in-memory organize() results)
+    /// Run organizers into the SQLite results DB (`main.py --run-db`)
     #[arg(long)]
     run_db: bool,
+    /// --run-db: URL list, one per line (`#` lines skipped)
+    #[arg(long)]
+    urls_file: Option<PathBuf>,
+    /// --run-db: comma-separated runner methods, or `all`
+    #[arg(long, default_value = "method_01_by_domain,method_02_by_depth")]
+    run_methods: String,
+    /// --run-db: SQLite results DB path
+    #[arg(long, default_value = "data/results/results.db")]
+    results_db: PathBuf,
+    /// --run-db: keep only the first N methods (0 = no cap)
+    #[arg(long, default_value_t = 0)]
+    limit_methods: usize,
+    /// --run-db: write method outputs under data/tmp instead of data/results
+    #[arg(long)]
+    no_export_fs: bool,
     /// Evaluate method labels against a golden set (not ported: needs in-memory organize() results)
     #[arg(long)]
     evaluate: bool,
@@ -464,10 +479,23 @@ fn real_main() -> Result<i32> {
     if cli.sidecar_dump {
         return sidecar_dump(&cli);
     }
-    if cli.run_db || cli.evaluate {
-        let what = if cli.run_db { "--run-db" } else { "--evaluate" };
+    if cli.run_db {
+        let Some(urls_file) = &cli.urls_file else {
+            println!("--urls-file required with --run-db");
+            return Ok(0);
+        };
+        return url_organizer::results_runner::run_db_cli(
+            urls_file,
+            &cli.run_methods,
+            &cli.results_db,
+            cli.limit_methods,
+            &cli.repo_root,
+            !cli.no_export_fs,
+        );
+    }
+    if cli.evaluate {
         println!(
-            "BLOCKED: {what} needs each organizer's in-memory organize() result; the Rust methods write files only (see DECISIONS)."
+            "BLOCKED: --evaluate needs each organizer's in-memory organize() result; the golden-set harness is not ported (see DECISIONS)."
         );
         return Ok(2);
     }
