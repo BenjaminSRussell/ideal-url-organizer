@@ -106,6 +106,20 @@ fn default_for(f: &str) -> Value {
     }
 }
 
+/// The page load used by `run_advanced_analysis` and the semantic step: a missing file is an
+/// empty list, and a line that fails to parse or to build a `PageContent` is skipped
+/// (Python's `except Exception: pass`).
+pub fn load_lenient(path: &Path) -> Result<Vec<PageContent>> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let text = std::fs::read_to_string(path)?;
+    Ok(text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok().and_then(|v| PageContent::from_value(v).ok()))
+        .collect())
+}
+
 /// Load a JSONL file of `asdict(PageContent)` rows (one page per non-blank line).
 pub fn load(path: &Path) -> Result<Vec<PageContent>> {
     if !path.exists() {

@@ -269,7 +269,7 @@ fn analyze(cli: &Cli, name: &str) -> Result<i32> {
             Ok(0)
         }
         "advanced-analytics" => {
-            let pages = url_organizer::advanced_analytics::load_pages_lenient(
+            let pages = url_organizer::page::load_lenient(
                 cli.pages.as_deref().unwrap_or(std::path::Path::new("data/crawled/pages.jsonl")),
             )?;
             let recs = records::load(&cli.data)?;
@@ -278,8 +278,21 @@ fn analyze(cli: &Cli, name: &str) -> Result<i32> {
             println!("Advanced analytics written to {}", out.display());
             Ok(0)
         }
+        "semantic" => {
+            // Stub embedder only: the output says model "stub", not the MiniLM model Python uses.
+            let pages = url_organizer::page::load_lenient(
+                cli.pages.as_deref().unwrap_or(std::path::Path::new("data/crawled/pages.jsonl")),
+            )?;
+            let out = out_root(cli, "data/results/analysis/semantic");
+            let embedder = url_organizer::semantic_cluster::StubEmbedder::default();
+            url_organizer::semantic_analyzer::run(&pages, &embedder, "stub", &out)?;
+            println!("Semantic analysis (stub embedder) written to {}", out.display());
+            Ok(0)
+        }
         other => {
-            eprintln!("Error: Unknown analyzer '{other}' (available: data-quality, link-graph, advanced-analytics)");
+            eprintln!(
+                "Error: Unknown analyzer '{other}' (available: data-quality, link-graph, advanced-analytics, semantic)"
+            );
             Ok(1)
         }
     }
@@ -326,7 +339,7 @@ fn out_root(cli: &Cli, default: &str) -> PathBuf {
 }
 
 /// Steps the Rust port does not implement yet. Each is reported explicitly and makes the run exit 2.
-const BLOCKED_SEMANTIC: &str = "semantic analysis (sentence-transformers and spaCy weights not available)";
+const BLOCKED_SEMANTIC: &str = "semantic analysis with the sentence-transformers model (Rust has the stub embedder only; spaCy NER, TextBlob sentiment and LDA topics not ported)";
 const BLOCKED_CHARTS: &str = "visualizations (ChartGenerator not ported)";
 
 /// `run_all_methods`: every method, then the success count and the failed list.

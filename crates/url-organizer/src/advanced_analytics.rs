@@ -348,19 +348,6 @@ pub fn analyze(pages: &[PageContent], records: &[Record]) -> Result<Value> {
     Ok(Value::Object(out))
 }
 
-/// The page load used by `run_advanced_analysis`: a missing file is an empty list, and a
-/// line that fails to parse or to build a `PageContent` is skipped (`except Exception: pass`).
-pub fn load_pages_lenient(path: &Path) -> Result<Vec<PageContent>> {
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let text = std::fs::read_to_string(path)?;
-    Ok(text
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok().and_then(|v| PageContent::from_value(v).ok()))
-        .collect())
-}
-
 /// Writes `advanced_analytics.json` (indent 2, no trailing newline, as Python's `json.dump`).
 pub fn run(pages: &[PageContent], records: &[Record], out_dir: &Path) -> Result<Value> {
     let analysis = analyze(pages, records)?;

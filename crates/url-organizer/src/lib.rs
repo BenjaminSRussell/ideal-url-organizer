@@ -17,6 +17,7 @@ pub mod report_comprehensive;
 pub mod report_unified;
 pub mod results_db;
 pub mod results_runner;
+pub mod semantic_analyzer;
 pub mod semantic_cluster;
 pub mod sidecar;
 pub mod urlparse;
