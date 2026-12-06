@@ -8,6 +8,19 @@ pub fn dumps(v: &Value) -> String {
     s
 }
 
+thread_local! {
+    static ENSURE_ASCII: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// `json.dumps(v, ensure_ascii=False)` with the default separators (non-ASCII written raw).
+pub fn dumps_utf8(v: &Value) -> String {
+    ENSURE_ASCII.with(|c| c.set(false));
+    let mut s = String::new();
+    write(&mut s, v, None, 0);
+    ENSURE_ASCII.with(|c| c.set(true));
+    s
+}
+
 pub fn dumps_indent(v: &Value, indent: usize) -> String {
     let mut s = String::new();
     write(&mut s, v, Some(indent), 0);
@@ -94,6 +107,7 @@ fn write_str(out: &mut String, s: &str) {
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
             ' '..='~' => out.push(c),
+            _ if !ENSURE_ASCII.with(std::cell::Cell::get) && c >= ' ' => out.push(c),
             _ => {
                 let mut buf = [0u16; 2];
                 for u in c.encode_utf16(&mut buf) {

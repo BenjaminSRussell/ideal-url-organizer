@@ -1,6 +1,7 @@
 pub mod analyzers;
 pub mod config;
 pub mod crawl;
+pub mod export_seeds;
 pub mod organizers;
 pub mod page;
 pub mod page_organizers;
@@ -8,6 +9,7 @@ pub mod parser;
 pub mod pyfmt;
 pub mod pyjson;
 pub mod records;
+pub mod registry;
 pub mod report_comprehensive;
 pub mod report_unified;
 pub mod sidecar;

@@ -100,6 +100,39 @@ struct Cli {
     /// Parity helper: JSON object pid -> bool used instead of real process probes for --sidecar-dump
     #[arg(long, value_name = "JSON")]
     sidecar_liveness: Option<PathBuf>,
+    /// Export organized buckets as seed JSONL (organize export-seeds)
+    #[arg(long)]
+    export_seeds: bool,
+    /// Method label stored on each seed row (for --export-seeds)
+    #[arg(long)]
+    seeds_method: Option<String>,
+    /// Organized JSON input ({bucket: [pages]} or {"buckets": ...}) for --export-seeds
+    #[arg(long, value_name = "JSON")]
+    seeds_input: Option<PathBuf>,
+    /// Seeds JSONL output for --export-seeds
+    #[arg(long, value_name = "JSONL")]
+    seeds_out: Option<PathBuf>,
+    /// Print the seed schema and exit (for --export-seeds)
+    #[arg(long)]
+    seeds_schema: bool,
+    /// Print docs/METHODS.md content for the organizer registry
+    #[arg(long)]
+    methods_md: bool,
+    /// Print the organizer registry as JSON
+    #[arg(long)]
+    methods_json: bool,
+    /// Write docs/METHODS.md (prints its path)
+    #[arg(long)]
+    write_methods_md: bool,
+    /// Fail if docs/METHODS.md has drifted from the organizers
+    #[arg(long)]
+    check_methods_md: bool,
+    /// Run organizers into the SQLite results DB (not ported: needs in-memory organize() results)
+    #[arg(long)]
+    run_db: bool,
+    /// Evaluate method labels against a golden set (not ported: needs in-memory organize() results)
+    #[arg(long)]
+    evaluate: bool,
 }
 
 fn crawl(cli: &Cli, urls_file: &std::path::Path) -> Result<i32> {
@@ -375,6 +408,45 @@ Pipeline complete in {:.2}s",
     Ok(if codes.contains(&2) { 2 } else { codes.into_iter().max().unwrap_or(0) })
 }
 
+fn export_seeds(cli: &Cli) -> Result<i32> {
+    use url_organizer::export_seeds::{SEED_SCHEMA_DOC, load_organized_json, seeds_from_organized, write_seeds_jsonl};
+    if cli.seeds_schema {
+        println!("{SEED_SCHEMA_DOC}");
+        return Ok(0);
+    }
+    let (Some(method), Some(input), Some(out)) = (&cli.seeds_method, &cli.seeds_input, &cli.seeds_out) else {
+        eprintln!("Error: --seeds-method, --seeds-input and --seeds-out are required");
+        return Ok(2);
+    };
+    let organized = load_organized_json(input)?;
+    let rows = seeds_from_organized(&organized, method)?;
+    let n = write_seeds_jsonl(&rows, out)?;
+    println!("Wrote {n} seeds to {}", out.display());
+    Ok(0)
+}
+
+fn methods_registry(cli: &Cli) -> Result<Option<i32>> {
+    use url_organizer::registry;
+    let root = &cli.repo_root;
+    if cli.methods_md {
+        println!("{}", registry::render_methods_md(&registry::discover_methods(root)));
+        return Ok(Some(0));
+    }
+    if cli.methods_json {
+        let methods = registry::discover_methods(root);
+        println!("{}", url_organizer::pyjson::dumps_indent(&serde_json::to_value(&methods)?, 2));
+        return Ok(Some(0));
+    }
+    if cli.write_methods_md {
+        println!("{}", std::path::absolute(registry::write_methods_md(root)?)?.display());
+        return Ok(Some(0));
+    }
+    if cli.check_methods_md {
+        return Ok(Some(registry::check_methods_md(root)));
+    }
+    Ok(None)
+}
+
 fn real_main() -> Result<i32> {
     let cli = Cli::parse();
     if let Some(p) = &cli.probe {
@@ -391,6 +463,19 @@ fn real_main() -> Result<i32> {
     }
     if cli.sidecar_dump {
         return sidecar_dump(&cli);
+    }
+    if cli.run_db || cli.evaluate {
+        let what = if cli.run_db { "--run-db" } else { "--evaluate" };
+        println!(
+            "BLOCKED: {what} needs each organizer's in-memory organize() result; the Rust methods write files only (see DECISIONS)."
+        );
+        return Ok(2);
+    }
+    if cli.export_seeds || cli.seeds_schema {
+        return export_seeds(&cli);
+    }
+    if let Some(code) = methods_registry(&cli)? {
+        return Ok(code);
     }
     if cli.full {
         return full(&cli);
