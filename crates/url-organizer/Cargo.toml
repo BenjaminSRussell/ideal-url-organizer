@@ -1,0 +1,34 @@
+[package]
+name = "url-organizer"
+description = "Rust port of the ideal-url-organizer core: urllib-compatible URL parsing and the 21 organization methods"
+edition.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "url-organizer"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive"] }
+indexmap = "2"
+md-5 = "0.10"
+regex = "1"
+rusqlite = { version = "0.43", features = ["bundled"] }
+scraper = "0.20"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml_ng = "0.10"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+unicode-normalization = "0.1"
+unicode-properties = "0.1"
+ureq = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+url = "2"
