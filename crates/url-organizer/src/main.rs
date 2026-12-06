@@ -70,11 +70,16 @@ fn run(cli: &Cli, id: &str) -> bool {
 
 fn report(cli: &Cli, name: &str) -> Result<i32> {
     use url_organizer::report_unified;
+    let now = chrono::Local::now();
+    if name == "comprehensive" {
+        let p = url_organizer::report_comprehensive::generate(&cli.analysis_dir, &cli.out, now)?;
+        println!("Comprehensive report saved to: {}", p.display());
+        return Ok(0);
+    }
     if name != "unified" {
-        eprintln!("Error: Unknown report '{name}' (available: unified)");
+        eprintln!("Error: Unknown report '{name}' (available: unified, comprehensive)");
         return Ok(1);
     }
-    let now = chrono::Local::now();
     let out = report_unified::generate(
         &cli.analysis_dir,
         &cli.viz_dir,

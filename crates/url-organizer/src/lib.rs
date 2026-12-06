@@ -7,5 +7,6 @@ pub mod parser;
 pub mod pyfmt;
 pub mod pyjson;
 pub mod records;
+pub mod report_comprehensive;
 pub mod report_unified;
 pub mod urlparse;
