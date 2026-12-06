@@ -145,9 +145,27 @@ struct Cli {
     /// --run-db: write method outputs under data/tmp instead of data/results
     #[arg(long)]
     no_export_fs: bool,
-    /// Evaluate method labels against a golden set (not ported: needs in-memory organize() results)
+    /// Evaluate method labels against a golden set (`src/eval/harness.py`)
     #[arg(long)]
     evaluate: bool,
+    /// --evaluate: golden JSONL
+    #[arg(long, default_value = "tests/fixtures/urls.jsonl")]
+    eval_golden: PathBuf,
+    /// --evaluate: method to score, repeatable (`all` = every harness method)
+    #[arg(long = "eval-method")]
+    eval_method: Vec<String>,
+    /// --evaluate: SQLite output
+    #[arg(long, default_value = "data/processed/eval.sqlite")]
+    eval_db: PathBuf,
+    /// --evaluate: HTML disagreement explorer output
+    #[arg(long, default_value = "data/processed/disagreement.html")]
+    eval_html: PathBuf,
+    /// --evaluate: also write the report as JSON
+    #[arg(long)]
+    eval_json_out: Option<PathBuf>,
+    /// --evaluate: exit 1 when the primary method's accuracy is below this
+    #[arg(long, default_value_t = 0.99)]
+    evaluate_fail_under: f64,
 }
 
 fn crawl(cli: &Cli, urls_file: &std::path::Path) -> Result<i32> {
@@ -494,10 +512,14 @@ fn real_main() -> Result<i32> {
         );
     }
     if cli.evaluate {
-        println!(
-            "BLOCKED: --evaluate needs each organizer's in-memory organize() result; the golden-set harness is not ported (see DECISIONS)."
-        );
-        return Ok(2);
+        return url_organizer::eval_harness::run_eval(&url_organizer::eval_harness::EvalOptions {
+            golden: &cli.eval_golden,
+            methods: &cli.eval_method,
+            db: &cli.eval_db,
+            html: &cli.eval_html,
+            json_out: cli.eval_json_out.as_deref(),
+            fail_under: cli.evaluate_fail_under,
+        });
     }
     if cli.export_seeds || cli.seeds_schema {
         return export_seeds(&cli);

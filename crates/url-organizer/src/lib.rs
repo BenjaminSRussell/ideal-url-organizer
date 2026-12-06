@@ -1,6 +1,7 @@
 pub mod analyzers;
 pub mod config;
 pub mod crawl;
+pub mod eval_harness;
 pub mod export_seeds;
 pub mod organizers;
 pub mod page;
