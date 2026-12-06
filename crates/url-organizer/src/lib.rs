@@ -1,3 +1,4 @@
+pub mod advanced_analytics;
 pub mod analyzers;
 pub mod config;
 pub mod crawl;

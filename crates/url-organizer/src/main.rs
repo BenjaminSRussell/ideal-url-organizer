@@ -268,8 +268,18 @@ fn analyze(cli: &Cli, name: &str) -> Result<i32> {
             println!("Link graph analysis written to {}", out.display());
             Ok(0)
         }
+        "advanced-analytics" => {
+            let pages = url_organizer::advanced_analytics::load_pages_lenient(
+                cli.pages.as_deref().unwrap_or(std::path::Path::new("data/crawled/pages.jsonl")),
+            )?;
+            let recs = records::load(&cli.data)?;
+            let out = out_root(cli, "data/results/analysis/advanced");
+            url_organizer::advanced_analytics::run(&pages, &recs, &out)?;
+            println!("Advanced analytics written to {}", out.display());
+            Ok(0)
+        }
         other => {
-            eprintln!("Error: Unknown analyzer '{other}' (available: data-quality, link-graph)");
+            eprintln!("Error: Unknown analyzer '{other}' (available: data-quality, link-graph, advanced-analytics)");
             Ok(1)
         }
     }
@@ -317,7 +327,6 @@ fn out_root(cli: &Cli, default: &str) -> PathBuf {
 
 /// Steps the Rust port does not implement yet. Each is reported explicitly and makes the run exit 2.
 const BLOCKED_SEMANTIC: &str = "semantic analysis (sentence-transformers and spaCy weights not available)";
-const BLOCKED_ADVANCED: &str = "advanced analytics (sklearn RandomForest and TF-IDF)";
 const BLOCKED_CHARTS: &str = "visualizations (ChartGenerator not ported)";
 
 /// `run_all_methods`: every method, then the success count and the failed list.
@@ -379,8 +388,11 @@ Running advanced analysis"
         "
   [3/4] Advanced Analytics"
     );
-    println!("    BLOCKED: {BLOCKED_ADVANCED}");
-    blocked.push(BLOCKED_ADVANCED);
+    // Python catches errors here and carries on to the report, so a failure is reported and the run exits non-zero.
+    if let Err(e) = analyze(cli, "advanced-analytics") {
+        println!("    Error: {e}");
+        blocked.push("advanced analytics failed");
+    }
     println!(
         "
   [4/4] Generating Comprehensive Report"

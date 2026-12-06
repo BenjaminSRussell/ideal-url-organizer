@@ -71,6 +71,11 @@ impl PageContent {
         self.fields["url"].as_str().unwrap_or_default()
     }
 
+    /// Raw value of a page field (`Null` for an unknown name).
+    pub fn get(&self, key: &str) -> &Value {
+        self.fields.get(key).unwrap_or(&Value::Null)
+    }
+
     pub fn status_code(&self) -> Result<i64> {
         self.fields["status_code"].as_i64().context("status_code must be an integer")
     }
