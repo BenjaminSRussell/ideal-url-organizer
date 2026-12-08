@@ -7,6 +7,24 @@ from pathlib import Path
 from typing import List, Dict, Any, Iterator
 from dataclasses import dataclass, asdict
 from datetime import datetime
+import sys
+from urllib.parse import urlparse
+
+
+def _url_is_usable(record: Dict[str, Any]) -> bool:
+    """False (with a warning on stderr) for a record whose url urllib cannot parse.
+
+    One malformed URL used to abort every organizer that parses URLs (e.g. 'http://[::1'); skipping it keeps
+    the other methods running. The Rust loader applies the same rule.
+    """
+    url = record.get("url") or ""
+    try:
+        parsed = urlparse(url)
+        parsed.port  # raises ValueError for an out-of-range port
+    except ValueError as exc:
+        print(f"skipping invalid URL {url!r}: {exc}", file=sys.stderr)
+        return False
+    return True
 
 
 @dataclass
@@ -108,7 +126,7 @@ class DataLoader:
             List of URLRecord objects
         """
         raw_data = self.load_raw()
-        return [URLRecord.from_dict(record) for record in raw_data]
+        return [URLRecord.from_dict(record) for record in raw_data if _url_is_usable(record)]
 
     def iter_records(self) -> Iterator[URLRecord]:
         """
@@ -124,7 +142,9 @@ class DataLoader:
             for line in f:
                 line = line.strip()
                 if line:
-                    yield URLRecord.from_dict(json.loads(line))
+                    record = json.loads(line)
+                    if _url_is_usable(record):
+                        yield URLRecord.from_dict(record)
 
     def get_record_count(self) -> int:
         """Get total number of records"""
