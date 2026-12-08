@@ -133,9 +133,21 @@ fn m03(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
     })
 }
 
+/// Windows device names: a file called `con.jsonl` is a device, not a file.
+const DOS_DEVICES: &[&str] = &["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"];
+
+/// Path segments come from URLs, which may contain control characters and characters Windows forbids in file
+/// names (a NUL in a path made method 4 fail when saving). Those become `_`, as `/` and `.` already do.
 fn safe_filename(name: &str) -> String {
     let max = 200;
-    let safe = name.replace(['/', '.'], "_").replace(['<', '>'], "");
+    let mut safe: String = name
+        .chars()
+        .filter(|c| !matches!(c, '<' | '>'))
+        .map(|c| if c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '|' | '.') { '_' } else { c })
+        .collect();
+    if DOS_DEVICES.contains(&safe.to_ascii_lowercase().as_str()) {
+        safe.insert(0, '_');
+    }
     if safe.chars().count() <= max {
         return format!("{safe}.jsonl");
     }

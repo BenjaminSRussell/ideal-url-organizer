@@ -12,6 +12,9 @@ from src.core.data_loader import DataLoader, URLRecord
 from src.core.url_parser import URLParser
 
 
+_DOS_DEVICES = {'con', 'prn', 'aux', 'nul'} | {f'com{i}' for i in range(1, 10)} | {f'lpt{i}' for i in range(1, 10)}
+
+
 class ByPathStructureOrganizer:
     """Organize URLs by path structure"""
 
@@ -32,8 +35,14 @@ class ByPathStructureOrganizer:
         Returns:
             Safe filename string
         """
-        # Sanitize special characters
-        safe_name = name.replace('/', '_').replace('.', '_').replace('<', '').replace('>', '')
+        # Sanitize special characters: control characters and characters Windows forbids in file names
+        # (a NUL in a URL path used to make the save fail), and Windows device names (con, nul, ...)
+        safe_name = ''.join(
+            '_' if (ord(c) < 32 or ord(c) == 127 or c in '\\/:*?"|.') else c
+            for c in name.replace('<', '').replace('>', '')
+        )
+        if safe_name.lower() in _DOS_DEVICES:
+            safe_name = '_' + safe_name
 
         # If within limit, return as-is
         if len(safe_name) <= max_length:
