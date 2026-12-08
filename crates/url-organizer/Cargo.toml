@@ -9,6 +9,7 @@ name = "url-organizer"
 path = "src/main.rs"
 
 [dependencies]
+url = "2"
 anyhow = "1"
 axum = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
@@ -31,4 +32,3 @@ uuid = { version = "1", features = ["v4"] }
 [dev-dependencies]
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
-url = "2"

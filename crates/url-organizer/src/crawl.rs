@@ -311,6 +311,17 @@ fn now_secs() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
+/// The URL as `requests` reports it (`response.url`): scheme lowercased, dot segments removed, non-ASCII and
+/// space and control characters percent-encoded. Before this, final_url kept the raw spelling ('café', '/a/../b'),
+/// so flag-on output differed from the Python crawler on the same input (run-and-use pass, 2026-12-08).
+/// Known difference: an invalid percent escape ('%zz') stays as is here, while requests encodes the '%'.
+pub fn canonical_final_url(raw: &str) -> String {
+    match url::Url::parse(raw) {
+        Ok(u) => u.to_string(),
+        Err(_) => raw.to_string(),
+    }
+}
+
 pub struct Config {
     pub timeout_s: u64,
     pub max_retries: u32,
@@ -373,7 +384,7 @@ impl Crawler {
                 if chain.len() >= MAX_REDIRECTS {
                     return Err(format!("Exceeded {MAX_REDIRECTS} redirects"));
                 }
-                chain.push(current.clone());
+                chain.push(canonical_final_url(&current));
                 current = urljoin(&current, &loc).map_err(|e| e.to_string())?;
                 continue;
             }
@@ -383,7 +394,7 @@ impl Crawler {
             resp.into_reader().read_to_end(&mut body).map_err(|e| e.to_string())?;
             return Ok(Raw {
                 status,
-                final_url: current,
+                final_url: canonical_final_url(&current),
                 chain,
                 content_type,
                 content_length,
