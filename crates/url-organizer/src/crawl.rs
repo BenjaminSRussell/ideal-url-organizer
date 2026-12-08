@@ -316,10 +316,44 @@ fn now_secs() -> f64 {
 /// so flag-on output differed from the Python crawler on the same input (run-and-use pass, 2026-12-08).
 /// Known difference: an invalid percent escape ('%zz') stays as is here, while requests encodes the '%'.
 pub fn canonical_final_url(raw: &str) -> String {
-    match url::Url::parse(raw) {
+    // requests (urllib3) percent-encodes a '%' that does not start a valid escape; the url crate keeps it.
+    let mut fixed = String::with_capacity(raw.len());
+    let bytes = raw.as_bytes();
+    for (i, c) in raw.char_indices() {
+        let valid_escape = bytes.get(i + 1).is_some_and(u8::is_ascii_hexdigit) && bytes.get(i + 2).is_some_and(u8::is_ascii_hexdigit);
+        if c == '%' && !valid_escape {
+            fixed.push_str("%25");
+        } else {
+            fixed.push(c);
+        }
+    }
+    match url::Url::parse(&fixed) {
         Ok(u) => u.to_string(),
         Err(_) => raw.to_string(),
     }
+}
+
+/// The error text requests gives when urllib3 runs out of retries on a retryable status (`RETRY_STATUS`), so
+/// a failed fetch reads as it does in the Python crawler:
+/// `HTTPConnectionPool(host='h', port=p): Max retries exceeded with url: /path (Caused by ResponseError(...))`.
+pub fn retry_exhausted_message(url: &str, status: u16) -> String {
+    let (host, port, path) = match crate::urlparse::urlparse(url) {
+        Ok(split) => {
+            let (host, port) = match split.netloc.rsplit_once(':') {
+                Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() => (h.to_string(), p.to_string()),
+                _ => (split.netloc.clone(), if split.scheme == "https" { "443".into() } else { "80".into() }),
+            };
+            let mut path = if split.path.is_empty() { "/".to_string() } else { split.path.clone() };
+            if !split.query.is_empty() {
+                path = format!("{path}?{}", split.query);
+            }
+            (host, port, path)
+        }
+        Err(_) => (String::new(), String::new(), "/".to_string()),
+    };
+    format!(
+        "HTTPConnectionPool(host='{host}', port={port}): Max retries exceeded with url: {path} (Caused by ResponseError('too many {status} error responses'))"
+    )
 }
 
 pub struct Config {
@@ -423,7 +457,7 @@ impl Crawler {
         let raw = loop {
             let failure = match self.get_once(url) {
                 Ok(raw) if !RETRY_STATUS.contains(&raw.status) => break raw,
-                Ok(raw) => format!("Max retries exceeded (status {})", raw.status),
+                Ok(raw) => retry_exhausted_message(url, raw.status),
                 Err(e) => e,
             };
             if retries >= self.cfg.max_retries {
