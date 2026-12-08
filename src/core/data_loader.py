@@ -92,7 +92,7 @@ class DataLoader:
             raise FileNotFoundError(f"Data file not found: {self.data_path}")
 
         data = []
-        with open(self.data_path, 'r') as f:
+        with open(self.data_path, 'r', encoding='utf-8') as f:
             for line in f:
                 line = line.strip()
                 if line:
@@ -120,7 +120,7 @@ class DataLoader:
         if not self.data_path.exists():
             raise FileNotFoundError(f"Data file not found: {self.data_path}")
 
-        with open(self.data_path, 'r') as f:
+        with open(self.data_path, 'r', encoding='utf-8') as f:
             for line in f:
                 line = line.strip()
                 if line:
@@ -130,7 +130,7 @@ class DataLoader:
         """Get total number of records"""
         count = 0
         if self.data_path.exists():
-            with open(self.data_path, 'r') as f:
+            with open(self.data_path, 'r', encoding='utf-8') as f:
                 for line in f:
                     if line.strip():
                         count += 1
@@ -146,7 +146,7 @@ class DataLoader:
         """
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
-        with open(output_path, 'w') as f:
+        with open(output_path, 'w', encoding='utf-8') as f:
             for record in records:
                 f.write(json.dumps(record.to_dict()) + '\n')
 
@@ -160,7 +160,7 @@ class DataLoader:
         """
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
-        with open(output_path, 'w') as f:
+        with open(output_path, 'w', encoding='utf-8') as f:
             json.dump(data, f, indent=2)
 
 
