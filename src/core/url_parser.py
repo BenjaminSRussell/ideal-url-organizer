@@ -55,6 +55,16 @@ class ParsedURL:
         ))
 
 
+def _is_ipv4_literal(hostname: str) -> bool:
+    """True for a dotted IPv4 address such as 127.0.0.1 (ipaddress, not a regex)."""
+    import ipaddress
+    try:
+        ipaddress.IPv4Address(hostname)
+    except ValueError:
+        return False
+    return True
+
+
 class URLParser:
     """
     Robust URL parser and manipulator
@@ -286,6 +296,9 @@ class URLParser:
             Tuple of (subdomain, domain, tld)
         """
         parsed = self.parse(url)
+        if _is_ipv4_literal(parsed.hostname):
+            # An IP address has no subdomain and no TLD ('127.0.0.1' is not subdomain '127.0', TLD '1')
+            return ('', parsed.hostname, '')
         hostname_parts = parsed.hostname.split('.')
 
         if len(hostname_parts) >= 3:

@@ -143,6 +143,10 @@ impl UrlParser {
     /// (subdomain, domain, tld)
     pub fn get_domain_parts(&self, url: &str) -> Result<(String, String, String)> {
         let p = self.parse(url)?;
+        // An IP address has no subdomain and no TLD ('127.0.0.1' is not subdomain '127.0', TLD '1').
+        if p.hostname.parse::<std::net::Ipv4Addr>().is_ok() {
+            return Ok((String::new(), p.hostname.clone(), String::new()));
+        }
         let parts: Vec<&str> = p.hostname.split('.').collect();
         Ok(if parts.len() >= 3 {
             (parts[..parts.len() - 2].join("."), parts[parts.len() - 2].into(), parts[parts.len() - 1].into())

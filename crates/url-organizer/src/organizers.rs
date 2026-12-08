@@ -122,7 +122,14 @@ fn g03(r: &[Record]) -> Result<Groups> {
     let mut g = Groups::new();
     for (i, x) in r.iter().enumerate() {
         let (sub, dom, tld) = p.get_domain_parts(&x.url)?;
-        add(&mut g, if sub.is_empty() { format!("<root>.{dom}.{tld}") } else { sub }, i);
+        let key = if !sub.is_empty() {
+            sub
+        } else if tld.is_empty() && dom.parse::<std::net::Ipv4Addr>().is_ok() {
+            format!("<root>.{dom}")
+        } else {
+            format!("<root>.{dom}.{tld}")
+        };
+        add(&mut g, key, i);
     }
     Ok(g)
 }
