@@ -703,19 +703,14 @@ pub fn communities(g: &Graph) -> Option<Value> {
 }
 
 /// `nx.write_gexf(G)` (networkx 3.6, GEXF 1.2draft, pretty printed). Node attributes are the last page
-/// values for each node: `title` (string) and `status_code` (long). networkx cannot write a None value, so
-/// a page with no title makes the Python export raise `TypeError` after the JSON is already saved; the port
-/// does the same.
+/// values for each node: `title` (string) and `status_code` (long). Python's networkx cannot write a None
+/// value, so a page with no title makes its `write_gexf` raise `TypeError` after the JSON is saved: a Python
+/// bug. The port writes an empty title for such a page instead, so the export completes (see DECISIONS).
 pub fn gexf(g: &Graph, pages: &[PageContent], today: &str) -> Result<String> {
     let mut attrs: HashMap<&str, (Option<String>, i64)> = HashMap::new();
     for p in pages {
         let v = p.to_value();
         attrs.insert(p.url(), (v["title"].as_str().map(str::to_string), v["status_code"].as_i64().unwrap_or(0)));
-    }
-    for (title, _) in attrs.values() {
-        if title.is_none() {
-            bail!("attribute value type is not allowed: <class 'NoneType'>");
-        }
     }
     let mut x = String::new();
     x.push_str("<?xml version='1.0' encoding='utf-8'?>\n");
@@ -805,4 +800,34 @@ pub fn save(analysis: &Value, out_dir: &Path) -> Result<()> {
     std::fs::create_dir_all(out_dir)?;
     std::fs::write(out_dir.join("link_graph_analysis.json"), serde_json::to_string_pretty(analysis)?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn gexf_with_a_null_title_is_written_not_refused() {
+        // Regression: a page with no title used to make the GEXF export fail (Python's networkx cannot
+        // write None). The port writes an empty title for it.
+        let pages: Vec<PageContent> = vec![
+            PageContent::from_value(json!({
+                "url": "https://example.edu/a", "final_url": "https://example.edu/a",
+                "status_code": 200, "response_time_ms": 1, "redirect_chain": [],
+                "title": null, "internal_links": ["https://example.edu/b"]
+            }))
+            .unwrap(),
+            PageContent::from_value(json!({
+                "url": "https://example.edu/b", "final_url": "https://example.edu/b",
+                "status_code": 200, "response_time_ms": 1, "redirect_chain": [],
+                "title": "Bee"
+            }))
+            .unwrap(),
+        ];
+        let g = build_graph(&pages).unwrap();
+        let xml = gexf(&g, &pages, "2026-01-01").expect("a null title must not fail the export");
+        assert!(xml.contains("<attvalue for=\"0\" value=\"\" />"), "null title is an empty attribute");
+        assert!(xml.contains("value=\"Bee\""));
+    }
 }
