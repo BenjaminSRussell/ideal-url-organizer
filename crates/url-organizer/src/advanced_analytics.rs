@@ -17,7 +17,7 @@
 use crate::page::PageContent;
 use crate::pyjson::dumps_indent;
 use crate::records::Record;
-use anyhow::{Result, bail};
+use anyhow::Result;
 use chrono::{Local, NaiveDate, TimeZone};
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
@@ -278,7 +278,9 @@ fn features(p: &PageContent) -> [(&'static str, i64); 9] {
         ("title_length", str_len(p.get("title"))),
         ("link_count", internal + external),
         ("internal_links_count", internal),
-        ("image_count", list_len(p.get("images"))),
+        // Python reads `page.images`, which PageContent never has, so it raised on any page. PageContent
+        // stores no image data, so the count is 0 (see DECISIONS_FOR_REVIEW.md, "images").
+        ("image_count", 0),
         ("has_meta_description", i64::from(truthy(p.get("meta_description")))),
     ]
 }
@@ -329,14 +331,10 @@ fn classify_pages(pages: &[PageContent]) -> Value {
 
 /// `AdvancedAnalytics.analyze`: the analysis object, with the same keys Python writes.
 ///
-/// Python bug kept on purpose: `_extract_features` reads `page.images`, and the `PageContent`
-/// dataclass has no `images` field, so any non-empty page list raises `AttributeError`
-/// before anything is written. Only the timelines and an empty classification can be produced.
-/// Logged for owner decision in DECISIONS_FOR_REVIEW.md.
+/// Python bug, fixed here: `_extract_features` reads `page.images`, which the `PageContent`
+/// dataclass does not have, so Python raises `AttributeError` for any non-empty page list.
+/// The Rust port has no image data to count, so `image_count` is 0 (see `features`).
 pub fn analyze(pages: &[PageContent], records: &[Record]) -> Result<Value> {
-    if !pages.is_empty() {
-        bail!("'PageContent' object has no attribute 'images'");
-    }
     let mut out = Map::new();
     if let Some(v) = discovery_timeline(records) {
         out.insert("discovery_timeline".into(), v);
@@ -359,6 +357,21 @@ pub fn run(pages: &[PageContent], records: &[Record], out_dir: &Path) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_empty_pages_no_longer_raise_on_images() {
+        // Regression: Python raised AttributeError('images') for any page; the port now analyses it.
+        let page = PageContent::from_value(json!({
+            "url": "https://example.edu/a/b", "final_url": "https://example.edu/a/b",
+            "status_code": 200, "response_time_ms": 5, "redirect_chain": [],
+            "title": "T", "text_content": "hello"
+        }))
+        .unwrap();
+        let out = analyze(&[page], &[]).expect("analysis must not fail on a non-empty page list");
+        let averages = &out["page_classification"]["feature_averages"];
+        let first = averages.as_object().unwrap().values().next().unwrap();
+        assert_eq!(first["image_count"], json!(0.0));
+    }
 
     #[test]
     fn numpy_sum_matches_pairwise_order() {
