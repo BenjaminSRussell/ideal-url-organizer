@@ -6,14 +6,11 @@ from pathlib import Path
 from typing import List, Dict
 from collections import defaultdict
 import json
-import hashlib
 
 from src.core.data_loader import DataLoader, URLRecord
 from src.core.url_parser import URLParser
 from src.core.filenames import safe_filename
 
-
-_DOS_DEVICES = {'con', 'prn', 'aux', 'nul'} | {f'com{i}' for i in range(1, 10)} | {f'lpt{i}' for i in range(1, 10)}
 
 
 class ByPathStructureOrganizer:
