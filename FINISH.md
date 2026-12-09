@@ -9,18 +9,18 @@ Status key: TODO = mine to do, OWNER = needs a decision or download from the own
 2. This branch `rust/run-and-use-fixes` (11 commits on top of d687e63, latest 8540373). Push and PR are OWNER-only. Merge after #23.
 
 ## Not in Rust, or not verified
-1. NER topics not ported. TODO (needs the NER model weights: OWNER for the download).
-2. Sentiment topics not ported. TODO.
-3. LDA topics not ported. TODO.
-4. Real MiniLM embedding model: Rust uses the stub embedder only. OWNER (model download).
-5. Community-tie partition (Python-only). OWNER (decision).
-6. `advanced_analytics` `images` bug: reproduced in Rust for parity. OWNER (decision: fix or keep).
-7. `--analyze link-graph` fails on null titles (logged owner decision). OWNER.
-8. ChartGenerator (matplotlib) stays Python. Logged; OWNER to confirm it is out of scope.
-9. The networkx / sklearn / spaCy blocked entries in DECISIONS "pending entries" (2026-12-05): HANDOFF says link_graph incl. GEXF and semantic parity are now ported; verify each entry is superseded and close it. TODO.
-10. Pedantic lint sweep for the Rust crates (doc sections and numeric casts), if the owner wants it. TODO.
-11. Linux/ARM check (Pi): not run yet. TODO.
-12. Flag-on crawl on the iMac (macOS check): not run yet. TODO.
+1. NER topics not ported. OWNER: decided 2026-12-09, no download, stays Python.
+2. Sentiment topics not ported. OWNER: decided 2026-12-09 (DECISIONS, sentiment/LDA/ChartGenerator); needs TextBlob data, no oracle.
+3. LDA topics not ported. OWNER: decided 2026-12-09 (learned sklearn model, not byte-reproducible here).
+4. Real MiniLM embedding model: Rust uses the stub embedder only. OWNER: decided 2026-12-09, keep the stub.
+5. Community ties: DONE in 9ed052e. Lowest node-id tie-break, communities emitted, documented in DECISIONS.
+6. `advanced_analytics` `images` bug: DONE in b5ce49d. Rust analyses non-empty page lists, image_count 0; Python bug documented.
+7. `--analyze link-graph` null titles: DONE in 7cb55b4. Empty title written; Python bug documented.
+8. ChartGenerator (matplotlib) stays Python: decided 2026-12-09, out of scope (not pure logic).
+9. Blocked pending entries (2026-12-05): superseded by the ported modules in HANDOFF (link_graph incl. GEXF, advanced_analytics, semantic_analyzer with stub embedder). Remaining model-bound pieces are items 1 to 4 above. DONE (superseded).
+10. Pedantic lint sweep: deferred, owner-optional (not a correctness item; logged 2026-12-09).
+11. Linux/ARM check (Pi): not run. Pi has 1 GB RAM; re-queue after the iMac result. TODO.
+12. Flag-on crawl on the iMac (macOS check): not run. TODO.
 
 ## Proven locally so far
 - iMac (macOS, 2026-12-09): `cargo test --workspace` on 8540373, exit 0.
