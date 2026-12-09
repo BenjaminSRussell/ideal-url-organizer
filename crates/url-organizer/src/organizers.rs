@@ -135,9 +135,7 @@ fn g03(r: &[Record]) -> Result<Groups> {
 }
 
 fn m03(_: &Ctx, r: &[Record], o: &Path) -> Result<Value> {
-    simple(o, r, g03(r)?, "by_subdomain", "total_subdomains", "subdomains", |k| {
-        format!("{}.jsonl", k.replace('.', "_").replace(['<', '>'], ""))
-    })
+    simple(o, r, g03(r)?, "by_subdomain", "total_subdomains", "subdomains", safe_filename)
 }
 
 /// Windows device names: a file called `con.jsonl` is a device, not a file.
