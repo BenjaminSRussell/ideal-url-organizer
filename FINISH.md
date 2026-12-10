@@ -19,9 +19,9 @@ Status key: TODO = mine to do, OWNER = needs a decision or download from the own
 8. ChartGenerator (matplotlib) stays Python: decided 2026-12-09, out of scope (not pure logic).
 9. Blocked pending entries (2026-12-05): superseded by the ported modules in HANDOFF (link_graph incl. GEXF, advanced_analytics, semantic_analyzer with stub embedder). Remaining model-bound pieces are items 1 to 4 above. DONE (superseded).
 10. Pedantic lint sweep: deferred, owner-optional (not a correctness item; logged 2026-12-09).
-11. Linux/ARM check (Pi): not run. Pi has 1 GB RAM; re-queue after the iMac result. TODO.
+11. Linux/ARM check (Pi): `cargo test --workspace` queued under ~/pi.lock on 9ed052e (log ~/work/uo2.log on the Pi). Pending result.
 12. Flag-on crawl on the iMac (macOS check): not run. TODO.
 
 ## Proven locally so far
-- iMac (macOS, 2026-12-09): `cargo test --workspace` on 8540373, exit 0.
+- iMac (macOS, 2026-12-09): `cargo test --workspace` on 9ed052e, exit 0 (all suites green; includes the three burn-down fixes).
 - Windows PC: `cargo test` green, parity 7,754 URLs byte-identical across 21 methods (from PR #23 CI and local runs).
