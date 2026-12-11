@@ -55,3 +55,6 @@ data/
 # Server config and job directory
 server/config.yaml
 server/jobs/
+
+# Rust
+/target/
