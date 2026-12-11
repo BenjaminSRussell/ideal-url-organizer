@@ -343,6 +343,9 @@ pub fn analyze(pages: &[PageContent]) -> Result<Value> {
         centrality.insert("top_closeness".into(), json!(v));
     }
     analysis.insert("centrality".into(), Value::Object(centrality));
+    if let Some(c) = communities(&g) {
+        analysis.insert("communities".into(), c);
+    }
 
     // page types: counts in first-seen order (Python dict insertion order)
     let mut order: Vec<&str> = Vec::new();
@@ -393,7 +396,10 @@ impl MappedQueue {
     }
 
     fn lt(a: &HeapEl, b: &HeapEl, rk: &[usize]) -> bool {
-        if a.pri == b.pri { (rk[a.el.0], rk[a.el.1]) < (rk[b.el.0], rk[b.el.1]) } else { a.pri < b.pri }
+        // Equal gains: the lowest node-id pair wins (owner decision 2026-12-09). Python's heap ties depend on
+        // hash order, so this is a documented choice, not a reproduction. `rk` is kept for the other heap calls.
+        let _ = rk;
+        if a.pri == b.pri { a.el < b.el } else { a.pri < b.pri }
     }
 
     fn push(&mut self, el: (usize, usize), pri: f64, rk: &[usize]) -> bool {
@@ -485,8 +491,8 @@ impl MappedQueue {
     }
 }
 
-/// NOT WIRED YET: `run` does not emit `communities`. Parity fails on corpora where two merge gains are equal
-/// in float arithmetic: networkx's heap then picks a different pair than this port (see DECISIONS).
+/// Equal merge gains are broken by the lowest node-id pair (owner decision, DECISIONS_FOR_REVIEW.md). networkx
+/// breaks them by hash order, so tie cases can differ from Python; all other cases follow networkx's heap.
 ///
 /// `detect_communities`: networkx `greedy_modularity_communities` (Clauset-Newman-Moore) with the
 /// Python defaults (cutoff 1, best_n = N). This follows networkx's generator step by step, including its
@@ -703,19 +709,14 @@ pub fn communities(g: &Graph) -> Option<Value> {
 }
 
 /// `nx.write_gexf(G)` (networkx 3.6, GEXF 1.2draft, pretty printed). Node attributes are the last page
-/// values for each node: `title` (string) and `status_code` (long). networkx cannot write a None value, so
-/// a page with no title makes the Python export raise `TypeError` after the JSON is already saved; the port
-/// does the same.
+/// values for each node: `title` (string) and `status_code` (long). Python's networkx cannot write a None
+/// value, so a page with no title makes its `write_gexf` raise `TypeError` after the JSON is saved: a Python
+/// bug. The port writes an empty title for such a page instead, so the export completes (see DECISIONS).
 pub fn gexf(g: &Graph, pages: &[PageContent], today: &str) -> Result<String> {
     let mut attrs: HashMap<&str, (Option<String>, i64)> = HashMap::new();
     for p in pages {
         let v = p.to_value();
         attrs.insert(p.url(), (v["title"].as_str().map(str::to_string), v["status_code"].as_i64().unwrap_or(0)));
-    }
-    for (title, _) in attrs.values() {
-        if title.is_none() {
-            bail!("attribute value type is not allowed: <class 'NoneType'>");
-        }
     }
     let mut x = String::new();
     x.push_str("<?xml version='1.0' encoding='utf-8'?>\n");
@@ -805,4 +806,75 @@ pub fn save(analysis: &Value, out_dir: &Path) -> Result<()> {
     std::fs::create_dir_all(out_dir)?;
     std::fs::write(out_dir.join("link_graph_analysis.json"), serde_json::to_string_pretty(analysis)?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn gexf_with_a_null_title_is_written_not_refused() {
+        // Regression: a page with no title used to make the GEXF export fail (Python's networkx cannot
+        // write None). The port writes an empty title for it.
+        let pages: Vec<PageContent> = vec![
+            PageContent::from_value(json!({
+                "url": "https://example.edu/a", "final_url": "https://example.edu/a",
+                "status_code": 200, "response_time_ms": 1, "redirect_chain": [],
+                "title": null, "internal_links": ["https://example.edu/b"]
+            }))
+            .unwrap(),
+            PageContent::from_value(json!({
+                "url": "https://example.edu/b", "final_url": "https://example.edu/b",
+                "status_code": 200, "response_time_ms": 1, "redirect_chain": [],
+                "title": "Bee"
+            }))
+            .unwrap(),
+        ];
+        let g = build_graph(&pages).unwrap();
+        let xml = gexf(&g, &pages, "2026-01-01").expect("a null title must not fail the export");
+        assert!(xml.contains("<attvalue for=\"0\" value=\"\" />"), "null title is an empty attribute");
+        assert!(xml.contains("value=\"Bee\""));
+    }
+}
+
+#[cfg(test)]
+mod community_tie_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn page(url: &str, links: &[&str]) -> PageContent {
+        PageContent::from_value(json!({
+            "url": url, "final_url": url, "status_code": 200, "response_time_ms": 1, "redirect_chain": [],
+            "title": "t", "internal_links": links
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn equal_gains_pick_the_lowest_id_pair_and_the_result_is_stable() {
+        // Two identical, disconnected edges: both first merges have equal gain. The lowest-id pair (a,b)
+        // must be chosen, and the partition must come out the same on every run.
+        let pages = vec![
+            page("https://x.edu/a", &["https://x.edu/b"]),
+            page("https://x.edu/b", &[]),
+            page("https://x.edu/c", &["https://x.edu/d"]),
+            page("https://x.edu/d", &[]),
+        ];
+        let g = build_graph(&pages).unwrap();
+        let first = greedy_partition(&g).expect("graph has edges");
+        for _ in 0..5 {
+            assert_eq!(greedy_partition(&g).unwrap(), first, "tie-break must be deterministic");
+        }
+        let mut sets: Vec<Vec<usize>> = first
+            .iter()
+            .map(|part| {
+                let mut p = part.clone();
+                p.sort();
+                p
+            })
+            .collect();
+        sets.sort();
+        assert_eq!(sets, vec![vec![0, 1], vec![2, 3]]);
+    }
 }

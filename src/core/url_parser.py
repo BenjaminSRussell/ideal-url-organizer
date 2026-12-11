@@ -45,7 +45,7 @@ class ParsedURL:
         # removal is not undone by falling back to the original query string.
         query = urlencode(self.query_dict, doseq=True) if self.query_dict else ''
 
-        return urlunparse((
+        result = urlunparse((
             self.scheme,
             self.netloc,
             self.path,
@@ -53,6 +53,21 @@ class ParsedURL:
             query,
             self.fragment
         ))
+        # urlunparse drops the '//' after the scheme when the netloc is empty and the path starts with '//'
+        # ('http:////*/a' became 'http://*/a', inventing the host '*'). Keep the empty authority, as Rust does.
+        if self.scheme and not self.netloc and self.path.startswith('//') and result.startswith(self.scheme + ':'):
+            result = self.scheme + '://' + result[len(self.scheme) + 1:]
+        return result
+
+
+def _is_ipv4_literal(hostname: str) -> bool:
+    """True for a dotted IPv4 address such as 127.0.0.1 (ipaddress, not a regex)."""
+    import ipaddress
+    try:
+        ipaddress.IPv4Address(hostname)
+    except ValueError:
+        return False
+    return True
 
 
 class URLParser:
@@ -286,6 +301,9 @@ class URLParser:
             Tuple of (subdomain, domain, tld)
         """
         parsed = self.parse(url)
+        if _is_ipv4_literal(parsed.hostname):
+            # An IP address has no subdomain and no TLD ('127.0.0.1' is not subdomain '127.0', TLD '1')
+            return ('', parsed.hostname, '')
         hostname_parts = parsed.hostname.split('.')
 
         if len(hostname_parts) >= 3:

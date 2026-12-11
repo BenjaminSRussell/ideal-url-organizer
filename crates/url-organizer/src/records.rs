@@ -86,7 +86,15 @@ pub fn load(path: &Path) -> Result<Vec<Record>> {
     for line in text.split('\n') {
         let line = py_strip(line);
         if !line.is_empty() {
-            out.push(Record::from_value(serde_json::from_str(line)?)?);
+            let rec = Record::from_value(serde_json::from_str(line)?)?;
+            // A url the parser rejects (bad IPv6 brackets, out-of-range port) is skipped with a warning, as the
+            // Python loader does; otherwise one bad row aborts every method that parses URLs.
+            let checked = crate::urlparse::urlparse(&rec.url).and_then(|split| crate::urlparse::port(&split.netloc));
+            if let Err(e) = checked {
+                eprintln!("skipping invalid URL {:?}: {e}", rec.url);
+                continue;
+            }
+            out.push(rec);
         }
     }
     Ok(out)

@@ -8,7 +8,9 @@ from collections import defaultdict
 import json
 
 from src.core.data_loader import DataLoader, URLRecord
+from src.core.url_parser import _is_ipv4_literal
 from src.core.url_parser import URLParser
+from src.core.filenames import safe_filename
 
 
 class BySubdomainOrganizer:
@@ -35,7 +37,12 @@ class BySubdomainOrganizer:
             subdomain, domain, tld = self.parser.get_domain_parts(record.url)
 
             # Use subdomain if present, otherwise use "root"
-            key = subdomain if subdomain else f"<root>.{domain}.{tld}"
+            if subdomain:
+                key = subdomain
+            elif not tld and _is_ipv4_literal(domain):
+                key = f"<root>.{domain}"
+            else:
+                key = f"<root>.{domain}.{tld}"
             organized[key].append(record)
 
         return dict(organized)
@@ -58,7 +65,7 @@ class BySubdomainOrganizer:
         # Save each subdomain's URLs to separate file
         for subdomain, records in organized_data.items():
             # Sanitize subdomain for filename
-            filename = subdomain.replace('.', '_').replace('<', '').replace('>', '') + '.jsonl'
+            filename = safe_filename(subdomain)
             filepath = self.output_dir / filename
 
             with open(filepath, 'w') as f:
