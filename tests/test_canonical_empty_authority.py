@@ -41,3 +41,7 @@ def test_empty_authority_not_doubled_when_stdlib_keeps_it(monkeypatch):
     monkeypatch.setattr(mod, "urlunparse", fixed_urlunparse)
     assert URLParser().get_canonical_url("https:////%2F.%C3%A9~") == "https:////%2F.%C3%A9~"
     assert URLParser().get_canonical_url("HTTP://///a;b#top") == "http://///a;b"
+
+
+def test_schemeless_empty_authority_is_kept():
+    assert URLParser().get_canonical_url("////9+?a=1") == "////9+?a=1"
