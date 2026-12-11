@@ -53,9 +53,16 @@ class ParsedURL:
             query,
             self.fragment
         ))
-        # urlunparse drops the '//' after the scheme when the netloc is empty and the path starts with '//'
-        # ('http:////*/a' became 'http://*/a', inventing the host '*'). Keep the empty authority, as Rust does.
-        if self.scheme and not self.netloc and self.path.startswith('//') and result.startswith(self.scheme + ':'):
+        # Older Python 3.11 urlunparse drops the '//' after the scheme when the netloc is empty and the path starts
+        # with '//' ('http:////*/a' became 'http://*/a', inventing the host '*'). Newer CPython 3.11 patch releases
+        # already keep the empty authority, so only re-insert '//' when urlunparse actually dropped it.
+        if (
+            self.scheme
+            and not self.netloc
+            and self.path.startswith('//')
+            and result.startswith(self.scheme + ':')
+            and not result.startswith(self.scheme + '://' + self.path)
+        ):
             result = self.scheme + '://' + result[len(self.scheme) + 1:]
         return result
 

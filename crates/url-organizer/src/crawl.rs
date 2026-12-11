@@ -320,7 +320,8 @@ pub fn canonical_final_url(raw: &str) -> String {
     let mut fixed = String::with_capacity(raw.len());
     let bytes = raw.as_bytes();
     for (i, c) in raw.char_indices() {
-        let valid_escape = bytes.get(i + 1).is_some_and(u8::is_ascii_hexdigit) && bytes.get(i + 2).is_some_and(u8::is_ascii_hexdigit);
+        let valid_escape =
+            bytes.get(i + 1).is_some_and(u8::is_ascii_hexdigit) && bytes.get(i + 2).is_some_and(u8::is_ascii_hexdigit);
         if c == '%' && !valid_escape {
             fixed.push_str("%25");
         } else {
@@ -340,7 +341,9 @@ pub fn retry_exhausted_message(url: &str, status: u16) -> String {
     let (host, port, path) = match crate::urlparse::urlparse(url) {
         Ok(split) => {
             let (host, port) = match split.netloc.rsplit_once(':') {
-                Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() => (h.to_string(), p.to_string()),
+                Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() => {
+                    (h.to_string(), p.to_string())
+                }
                 _ => (split.netloc.clone(), if split.scheme == "https" { "443".into() } else { "80".into() }),
             };
             let mut path = if split.path.is_empty() { "/".to_string() } else { split.path.clone() };

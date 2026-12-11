@@ -22,7 +22,8 @@ fn ipv6_host_subdomain_writes_a_valid_file() {
     let ctx = Ctx { config: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../config/global.yaml.example") };
     let method = METHODS.iter().find(|m| m.id == "method_03_by_subdomain").expect("method 3 registered");
     method.run(&ctx, &data, &out).expect("method 3 completes on an IPv6 host");
-    let names: Vec<String> = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    let names: Vec<String> =
+        std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     assert!(names.iter().all(|n| !n.contains(':')), "{names:?}");
     assert!(names.contains(&"www.jsonl".to_string()), "{names:?}");
 }
