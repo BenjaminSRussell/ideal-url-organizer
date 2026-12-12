@@ -22,7 +22,13 @@ fn row(url: &str) -> String {
 
 #[test]
 fn malformed_urls_are_skipped_and_the_rest_load() {
-    let body = format!("{}{}{}{}", row("http://example.test/a"), row("http://[::1"), row("http://127.0.0.1:99999/"), row("http://example.test/b"));
+    let body = format!(
+        "{}{}{}{}",
+        row("http://example.test/a"),
+        row("http://[::1"),
+        row("http://127.0.0.1:99999/"),
+        row("http://example.test/b")
+    );
     let path = write("mixed.jsonl", &body);
     let recs = records::load(&path).unwrap();
     let urls: Vec<&str> = recs.iter().map(|r| r.url.as_str()).collect();
