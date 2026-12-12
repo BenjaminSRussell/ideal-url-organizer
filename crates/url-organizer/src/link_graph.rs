@@ -383,9 +383,11 @@ struct MappedQueue {
 impl MappedQueue {
     fn new(items: Vec<HeapEl>, rk: &[usize]) -> Self {
         let mut q = MappedQueue { heap: items, pos: HashMap::new() };
+        // networkx builds the heap with heapq.heapify, whose sift stops at the start index (not the root).
+        // Sifting to the root here broke the heap order and later corrupted the merge queue (issue: random-30-4).
         let n = q.heap.len();
         for i in (0..n / 2).rev() {
-            q.siftup(i, rk);
+            q.siftup_bounded(i, i, rk);
         }
         q.pos = q.heap.iter().enumerate().map(|(i, h)| (h.el, i)).collect();
         q
@@ -447,7 +449,13 @@ impl MappedQueue {
         self.siftup(p, rk);
     }
 
-    fn siftup(&mut self, mut pos: usize, rk: &[usize]) {
+    /// networkx `_siftup`: bottom-up to a leaf, then back up to the root.
+    fn siftup(&mut self, pos: usize, rk: &[usize]) {
+        self.siftup_bounded(pos, 0, rk);
+    }
+
+    /// heapq's `_siftup` (heapify): bottom-up to a leaf, then back up only to `bound`.
+    fn siftup_bounded(&mut self, mut pos: usize, bound: usize, rk: &[usize]) {
         let end = self.heap.len();
         let newitem = self.heap[pos];
         let mut child = 2 * pos + 1;
@@ -462,7 +470,7 @@ impl MappedQueue {
             pos = c;
             child = 2 * pos + 1;
         }
-        while pos > 0 {
+        while pos > bound {
             let parent = (pos - 1) >> 1;
             if !Self::lt(&newitem, &self.heap[parent], rk) {
                 break;
@@ -849,6 +857,24 @@ mod community_tie_tests {
             "title": "t", "internal_links": links
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn mapped_queue_new_keeps_heap_order_for_unsorted_items() {
+        // Regression (random-30-4): building the queue sifted to the root and broke heap order, so a later
+        // remove() on a non-top entry moved the top and the merge panicked on a missing entry.
+        let rk: Vec<usize> = (0..40).collect();
+        let items: Vec<HeapEl> =
+            (0..40).map(|i| HeapEl { pri: ((i * 7919) % 23) as f64 - 11.0, el: (i, (i * 31) % 40) }).collect();
+        let q = MappedQueue::new(items.clone(), &rk);
+        assert_eq!(q.len(), items.len());
+        for i in 1..q.heap.len() {
+            let parent = (i - 1) >> 1;
+            assert!(!MappedQueue::lt(&q.heap[i], &q.heap[parent], &rk), "child {i} below parent {parent}");
+        }
+        for (k, h) in q.heap.iter().enumerate() {
+            assert_eq!(q.pos[&h.el], k);
+        }
     }
 
     #[test]
