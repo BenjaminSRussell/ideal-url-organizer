@@ -27,6 +27,7 @@ re-implementing urllib's rules. The `url` crate is used in tests as an independe
 ## Intentional differences
 
 * Exit code is non-zero when a method fails (Python always exited 0).
+* The crawler skips an unparseable `<a href>` (for example `http://[::1`) with a stderr note and keeps the page's other links; `web_crawler.py` lets urljoin's `ValueError` escape and aborts the whole crawl.
 * Only `--list`, `--method`, `--all` exist (plus `--data/--out/--config` path overrides and `--probe` for parity).
 
 ## NOT ported yet (Python stays; PR is therefore not "done")

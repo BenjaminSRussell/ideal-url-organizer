@@ -225,9 +225,24 @@ pub fn extract_html(html: &str, final_url: &str, content: &mut Map<String, Value
     let mut internal = Vec::new();
     let mut external = Vec::new();
     for a in doc.select(&sel("a[href]")) {
-        let absolute = urljoin(final_url, a.value().attr("href").unwrap_or(""))?;
+        let href = a.value().attr("href").unwrap_or("");
+        // Deliberate divergence from web_crawler.py, where urljoin's ValueError escapes and aborts the
+        // whole crawl: an unparseable href (e.g. "http://[::1") is skipped and the page keeps its other links.
+        let absolute = match urljoin(final_url, href) {
+            Ok(u) => u,
+            Err(e) => {
+                eprintln!("skipping invalid link {href:?} on {final_url}: {e}");
+                continue;
+            }
+        };
         if absolute.starts_with("http://") || absolute.starts_with("https://") {
-            let link_netloc = urlparse(&absolute)?.netloc;
+            let link_netloc = match urlparse(&absolute) {
+                Ok(p) => p.netloc,
+                Err(e) => {
+                    eprintln!("skipping invalid link {href:?} on {final_url}: {e}");
+                    continue;
+                }
+            };
             if link_netloc == base_netloc {
                 internal.push(absolute.clone());
             } else {
