@@ -15,7 +15,7 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -192,7 +192,76 @@ pub fn parse_crawl_request(body: &Value) -> Result<Map<String, Value>, String> {
     Ok(out)
 }
 
-async fn create_crawl(State(st): State<AppState>, body: Bytes) -> Response {
+/// True when the host (with or without a port, `[::1]` included) is a loopback name.
+fn host_is_loopback(host: &str) -> bool {
+    let name = match host.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or(""),
+        None => host.split(':').next().unwrap_or(""),
+    };
+    matches!(name.to_ascii_lowercase().as_str(), "localhost" | "127.0.0.1" | "::1")
+}
+
+/// Refuses cross-site and DNS-rebinding requests. A `Host` that is not a loopback name fails
+/// (rebinding), and an `Origin` must name the same authority as `Host` (cross-origin). Requests
+/// with neither header, as from a non-browser client, pass.
+fn origin_is_allowed(headers: &HeaderMap) -> bool {
+    let host = match headers.get(header::HOST) {
+        Some(v) => match v.to_str() {
+            Ok(h) => Some(h),
+            Err(_) => return false,
+        },
+        None => None,
+    };
+    if let Some(h) = host
+        && !host_is_loopback(h)
+    {
+        return false;
+    }
+    match headers.get(header::ORIGIN) {
+        None => true,
+        Some(origin) => {
+            let Ok(origin) = origin.to_str() else { return false };
+            let authority = origin.split("://").nth(1).unwrap_or("").trim_end_matches('/');
+            matches!(host, Some(h) if h.eq_ignore_ascii_case(authority))
+        }
+    }
+}
+
+/// The request body must be declared JSON, so a plain form or `text/plain` post cannot start a crawl.
+fn is_json_content_type(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
+}
+
+/// `data_dir` stays under the sitemapper repo: relative, with no `..`, root or drive prefix.
+fn data_dir_is_confined(data_dir: &str) -> bool {
+    FsPath::new(data_dir)
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir))
+}
+
+/// `redis_url` must point at a loopback Redis, so a crawl cannot reach an arbitrary host.
+fn redis_url_is_loopback(url: &str) -> bool {
+    let rest = url.strip_prefix("redis://").or_else(|| url.strip_prefix("rediss://"));
+    match rest {
+        Some(rest) => {
+            let authority = rest.split('/').next().unwrap_or("");
+            host_is_loopback(authority.rsplit('@').next().unwrap_or(""))
+        }
+        None => false,
+    }
+}
+
+async fn create_crawl(State(st): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    if !origin_is_allowed(&headers) {
+        return detail(StatusCode::FORBIDDEN, "cross-origin requests are refused");
+    }
+    if !is_json_content_type(&headers) {
+        return detail(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Content-Type must be application/json");
+    }
     let cfg = match load_cfg(&st) {
         Ok(c) => c,
         Err(r) => return r,
@@ -205,6 +274,19 @@ async fn create_crawl(State(st): State<AppState>, body: Bytes) -> Response {
         Ok(p) => p,
         Err(m) => return detail(StatusCode::UNPROCESSABLE_ENTITY, m),
     };
+    if let Some(d) = params.get("data_dir").and_then(Value::as_str).filter(|d| !d.is_empty())
+        && !data_dir_is_confined(d)
+    {
+        return detail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "data_dir: must be a relative path inside the sitemapper repo",
+        );
+    }
+    if let Some(u) = params.get("redis_url").and_then(Value::as_str).filter(|u| !u.is_empty())
+        && !redis_url_is_loopback(u)
+    {
+        return detail(StatusCode::UNPROCESSABLE_ENTITY, "redis_url: must be a redis:// URL on localhost");
+    }
     match jobs::start_crawl(&cfg.rust_sitemapper_repo, params, &st.jobs_dir, &st.procs) {
         Ok(id) => Json(json!({ "id": id })).into_response(),
         Err(SidecarError::FileNotFound(m)) => detail(StatusCode::BAD_REQUEST, m),

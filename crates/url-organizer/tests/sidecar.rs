@@ -155,3 +155,110 @@ async fn parse_crawl_request_keeps_field_order_and_drops_nulls() {
     assert_eq!(keys, ["start_url", "timeout", "ignore_robots"]);
     assert!(url_organizer::sidecar::parse_crawl_request(&json!({"timeout": 5})).is_err());
 }
+
+/// Sends a raw request with the given headers, for the origin and content-type guards.
+async fn raw_post(app: axum::Router, headers: &[(&str, &str)], body: &str) -> (StatusCode, Value) {
+    let mut req = Request::builder().method("POST").uri("/crawls");
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let resp = app.oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// A sidecar whose config is valid, so a request that passes every guard reaches the job start.
+fn crawl_app(dir: &Path) -> axum::Router {
+    let cfg = dir.join("config.yaml");
+    fs::write(&cfg, "rust_sitemapper_repo: /not/used").unwrap();
+    let mut st = state(dir, never_alive);
+    st.config_path = cfg;
+    router(st)
+}
+
+#[tokio::test]
+async fn create_crawl_requires_a_json_content_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = json!({"start_url": "https://a.example"}).to_string();
+    let (s, _) = raw_post(crawl_app(dir.path()), &[("content-type", "text/plain")], &body).await;
+    assert_eq!(s, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    let (s, _) = raw_post(crawl_app(dir.path()), &[], &body).await;
+    assert_eq!(s, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}
+
+#[tokio::test]
+async fn create_crawl_refuses_cross_origin_and_rebound_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = json!({"start_url": "https://a.example"}).to_string();
+    let json_ct = ("content-type", "application/json");
+    // A page on another origin, with its own Origin header.
+    let (s, _) = raw_post(
+        crawl_app(dir.path()),
+        &[json_ct, ("host", "127.0.0.1:8000"), ("origin", "http://evil.example")],
+        &body,
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    // DNS rebinding: the page's own host name now resolves to loopback, so Origin matches Host but Host is not loopback.
+    let (s, _) = raw_post(
+        crawl_app(dir.path()),
+        &[json_ct, ("host", "evil.example:8000"), ("origin", "http://evil.example:8000")],
+        &body,
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    // A same-origin browser request and a non-browser client both get past the guard.
+    let (s, _) = raw_post(
+        crawl_app(dir.path()),
+        &[json_ct, ("host", "127.0.0.1:8000"), ("origin", "http://127.0.0.1:8000")],
+        &body,
+    )
+    .await;
+    assert_ne!(s, StatusCode::FORBIDDEN);
+    let (s, _) = raw_post(crawl_app(dir.path()), &[json_ct], &body).await;
+    assert_ne!(s, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn create_crawl_keeps_data_dir_inside_the_repo() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = crawl_app(dir.path());
+    for bad in ["/etc/owned", "../escape", "a/../../escape"] {
+        let (s, body) =
+            call(app.clone(), "POST", "/crawls", Some(json!({"start_url": "https://a.example", "data_dir": bad})))
+                .await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "data_dir {bad} must be refused");
+        assert!(body["detail"].as_str().unwrap().contains("data_dir"));
+    }
+    // A relative directory under the repo still reaches the job start (it fails here only because the binary is absent).
+    let (s, _) =
+        call(app, "POST", "/crawls", Some(json!({"start_url": "https://a.example", "data_dir": "data/run1"}))).await;
+    assert_ne!(s, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn create_crawl_keeps_redis_url_on_localhost() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = crawl_app(dir.path());
+    for bad in [
+        "redis://10.0.0.5:6379/0",
+        "redis://attacker.example:6379",
+        "http://localhost:6379",
+        "redis://localhost.evil.example:6379",
+    ] {
+        let (s, body) =
+            call(app.clone(), "POST", "/crawls", Some(json!({"start_url": "https://a.example", "redis_url": bad})))
+                .await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "redis_url {bad} must be refused");
+        assert!(body["detail"].as_str().unwrap().contains("redis_url"));
+    }
+    let (s, _) = call(
+        app,
+        "POST",
+        "/crawls",
+        Some(json!({"start_url": "https://a.example", "redis_url": "redis://127.0.0.1:6379/0"})),
+    )
+    .await;
+    assert_ne!(s, StatusCode::UNPROCESSABLE_ENTITY);
+}
