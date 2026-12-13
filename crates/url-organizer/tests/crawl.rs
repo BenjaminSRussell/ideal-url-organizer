@@ -60,3 +60,19 @@ fn extract_html_drops_script_text_and_keeps_links_classified() {
     assert_eq!(m["external_links"], serde_json::json!(["https://ext.example/z"]));
     assert_eq!(m["outbound_links"].as_array().unwrap().len(), 3);
 }
+
+#[test]
+fn extract_html_skips_a_malformed_link_and_keeps_the_rest() {
+    // Regression (review finding 3): one unparseable href used to fail the whole page, and the
+    // error propagated up through fetch and aborted the crawl.
+    let html = r##"<html><body><a href="/good">g</a><a href="http://[::1">bad</a>
+        <a href="http://exa mple.com:99999/">odd</a><a href="https://ext.example/z">ext</a></body></html>"##;
+    let mut m: Map<String, Value> = Map::new();
+    extract_html(html, "http://127.0.0.1:9/page", &mut m).expect("a bad link must not fail the page");
+    let internal = m["internal_links"].as_array().unwrap();
+    let external = m["external_links"].as_array().unwrap();
+    assert!(internal.contains(&Value::from("http://127.0.0.1:9/good")), "{internal:?}");
+    assert!(external.contains(&Value::from("https://ext.example/z")), "{external:?}");
+    let outbound = m["outbound_links"].as_array().unwrap();
+    assert!(!outbound.iter().any(|v| v.as_str().unwrap().contains("[::1")), "{outbound:?}");
+}
