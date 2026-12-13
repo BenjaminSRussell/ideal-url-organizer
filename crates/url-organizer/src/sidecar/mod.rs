@@ -14,8 +14,9 @@ pub mod jobs;
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{Path, State},
-    http::{HeaderMap, StatusCode, header},
+    extract::{Path, Request, State},
+    http::{HeaderMap, Method, StatusCode, header},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -85,6 +86,7 @@ pub fn router(state: AppState) -> Router {
         .route("/crawls", get(list_crawls).post(create_crawl))
         .route("/crawls/{job_id}", get(crawl_status))
         .route("/crawls/{job_id}/import", post(import_crawl))
+        .layer(middleware::from_fn(refuse_cross_origin_writes))
         .fallback(not_found)
         .with_state(state)
 }
@@ -255,10 +257,17 @@ fn redis_url_is_loopback(url: &str) -> bool {
     }
 }
 
-async fn create_crawl(State(st): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
-    if !origin_is_allowed(&headers) {
+/// Every state-changing method (anything but GET, HEAD or OPTIONS) must pass the origin check,
+/// whichever route it reaches, so a new write route cannot skip the guard.
+async fn refuse_cross_origin_writes(req: Request, next: Next) -> Response {
+    let safe = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    if !safe && !origin_is_allowed(req.headers()) {
         return detail(StatusCode::FORBIDDEN, "cross-origin requests are refused");
     }
+    next.run(req).await
+}
+
+async fn create_crawl(State(st): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
     if !is_json_content_type(&headers) {
         return detail(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Content-Type must be application/json");
     }
@@ -320,7 +329,10 @@ fn data_dir_path(repo: &FsPath, data_dir: &str) -> PathBuf {
     jobs::join_data_dir(repo, data_dir)
 }
 
-async fn import_crawl(State(st): State<AppState>, Path(job_id): Path<String>) -> Response {
+async fn import_crawl(State(st): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>) -> Response {
+    if !is_json_content_type(&headers) {
+        return detail(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Content-Type must be application/json");
+    }
     let cfg = match load_cfg(&st) {
         Ok(c) => c,
         Err(r) => return r,
