@@ -142,7 +142,7 @@ async fn import_of_unfinished_job_is_409() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(body["state"], "running");
 
-    let (s, body) = call(app, "POST", "/crawls/job1/import", None).await;
+    let (s, body) = call(app, "POST", "/crawls/job1/import", Some(json!({}))).await;
     assert_eq!(s, StatusCode::CONFLICT);
     assert_eq!(body, json!({"detail": "Job job1 is not completed (state=running)"}));
 }
@@ -261,4 +261,45 @@ async fn create_crawl_keeps_redis_url_on_localhost() {
     )
     .await;
     assert_ne!(s, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+/// `import` is a state-changing POST too: the origin guard covers it, and a body must be JSON.
+#[tokio::test]
+async fn import_refuses_cross_origin_and_non_json_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path().join("config.yaml");
+    fs::write(&cfg, "rust_sitemapper_repo: /not/used").unwrap();
+    let mut st = state(dir.path(), never_alive);
+    st.config_path = cfg;
+    let app = router(st);
+    let json_ct = ("content-type", "application/json");
+    // A page on another site, posting to the sidecar, is refused before the job is even looked up.
+    let (s, _) = raw_post_to(
+        app.clone(),
+        "/crawls/job1/import",
+        &[json_ct, ("host", "127.0.0.1:8000"), ("origin", "http://evil.example")],
+        "{}",
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    // DNS rebinding: a non-loopback Host is refused even without an Origin header.
+    let (s, _) = raw_post_to(app.clone(), "/crawls/job1/import", &[json_ct, ("host", "evil.example:8000")], "{}").await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    // A plain form post (or text/plain) cannot trigger an import.
+    let (s, _) = raw_post_to(app.clone(), "/crawls/job1/import", &[("content-type", "text/plain")], "{}").await;
+    assert_eq!(s, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    // A JSON post from a loopback client reaches the job lookup, which finds nothing.
+    let (s, _) = raw_post_to(app, "/crawls/job1/import", &[json_ct], "{}").await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+async fn raw_post_to(app: axum::Router, uri: &str, headers: &[(&str, &str)], body: &str) -> (StatusCode, Value) {
+    let mut req = Request::builder().method("POST").uri(uri);
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let resp = app.oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
